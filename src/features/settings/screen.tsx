@@ -3,8 +3,7 @@
 import { useState, useEffect } from "react";
 import SettingsSection from "./components/SettingsSection";
 import ToggleRow from "./components/ToggleRow";
-import { useTheme } from "@/lib/auth/ThemeProvider";
-import { supabase } from "@/lib/supabase/client";
+import { createClient } from "@/lib/supabase/client";
 import { Database } from "@/lib/supabase/database.types";
 
 type ProfileSettings = {
@@ -14,8 +13,6 @@ type ProfileSettings = {
 };
 
 export default function SettingsScreen() {
-  const { role, switchRoleWithSplash } = useTheme();
-
   // Local state for optimistic updates
   // Default to server defaults
   const [settings, setSettings] = useState<ProfileSettings>({
@@ -29,7 +26,13 @@ export default function SettingsScreen() {
   // Fetch from Supabase on mount
   useEffect(() => {
     async function loadSettings() {
-      if (!supabase) { setLoading(false); return; }
+      let supabase;
+      try {
+        supabase = createClient();
+      } catch {
+        setLoading(false);
+        return;
+      }
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
@@ -63,32 +66,26 @@ export default function SettingsScreen() {
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
 
-    if (supabase) {
+    try {
+      const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         await supabase.from("profiles").update({
           settings: newSettings as unknown as Database["public"]["Tables"]["profiles"]["Update"]["settings"]
         }).eq("id", user.id);
       }
-    }
-  };
-
-  const handleRoleToggle = async () => {
-    const nextRole = role === "candidate" ? "referrer" : "candidate";
-    switchRoleWithSplash(nextRole);
-
-    if (supabase) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        await supabase.from("profiles").update({ role: nextRole }).eq("id", user.id);
-      }
+    } catch {
+      // Settings stay local if Supabase is not configured.
     }
   };
 
   const handleLogout = async () => {
-    if (supabase) await supabase.auth.signOut();
-    localStorage.removeItem("vouch.auth");
-    localStorage.removeItem("vouch.session");
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch {
+      // Still leave the page if the client cannot be created.
+    }
     window.location.href = "/";
   };
 
@@ -99,25 +96,6 @@ export default function SettingsScreen() {
           <span>Settings</span>
           {loading && <span className="text-sm font-normal text-gray-500 animate-pulse">Syncing...</span>}
         </h1>
-
-        <SettingsSection title="Mode">
-          <div className="flex items-center justify-between p-4">
-            <div className="flex flex-col gap-1">
-              <span className="text-base font-medium text-white">Referrer Mode</span>
-              <span className="text-sm text-[var(--muted)]">Switch between finding jobs and finding candidates</span>
-            </div>
-            <button
-              onClick={handleRoleToggle}
-              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${role === "referrer" ? "bg-[rgb(var(--accent))]" : "bg-white/10"
-                }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${role === "referrer" ? "translate-x-6" : "translate-x-1"
-                  }`}
-              />
-            </button>
-          </div>
-        </SettingsSection>
 
         <SettingsSection title="Preferences">
           <ToggleRow

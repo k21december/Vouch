@@ -1,19 +1,39 @@
 import "server-only";
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
+import { getServerSupabaseConfig, getServiceRoleKey, SupabaseConfigError } from "./env";
 
-if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for admin operations");
-}
+let cached: SupabaseClient<Database> | null = null;
 
-export const adminClient = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    {
+/**
+ * Service-role client. Created on first use so missing server secrets do not
+ * crash unrelated routes (or the production build) at import time.
+ */
+export function getAdminClient(): SupabaseClient<Database> {
+    if (cached) return cached;
+
+    const serviceRoleKey = getServiceRoleKey();
+    if (!serviceRoleKey) {
+        throw new SupabaseConfigError(
+            "SUPABASE_SERVICE_ROLE_KEY is required for admin operations"
+        );
+    }
+
+    let url: string;
+    try {
+        url = getServerSupabaseConfig().url;
+    } catch {
+        throw new SupabaseConfigError(
+            "SUPABASE_SERVICE_ROLE_KEY is required for admin operations"
+        );
+    }
+
+    cached = createClient<Database>(url, serviceRoleKey, {
         auth: {
             autoRefreshToken: false,
             persistSession: false,
         },
-    }
-);
+    });
+    return cached;
+}

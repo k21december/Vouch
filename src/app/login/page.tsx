@@ -22,7 +22,14 @@ export default function LoginPage() {
         setError(null);
         setLoading(true);
 
-        const supabase = createClient();
+        let supabase;
+        try {
+            supabase = createClient();
+        } catch {
+            setError("Supabase is not configured.");
+            setLoading(false);
+            return;
+        }
         const { error: authErr } = await supabase.auth.signInWithPassword({ email, password });
 
         if (authErr) {

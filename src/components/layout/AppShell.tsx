@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase/client";
+import { createClient } from "@/lib/supabase/client";
 import TopBar from "./TopBar";
 import BottomNav from "./BottomNav";
 
@@ -13,21 +13,31 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (PUBLIC_PATHS.some((p) => window.location.pathname.startsWith(p))) {
-      setShowNav(false);
       return;
     }
 
     let mounted = true;
 
+    let supabase: ReturnType<typeof createClient>;
+    try {
+      supabase = createClient();
+    } catch {
+      return;
+    }
+
     async function check() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (mounted) setShowNav(!!session);
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (mounted) setShowNav(!!user);
+      } catch {
+        if (mounted) setShowNav(false);
+      }
     }
 
     check();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) setShowNav(!!session);
+      if (mounted) setShowNav(!!session?.user);
     });
 
     return () => {

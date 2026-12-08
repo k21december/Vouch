@@ -36,6 +36,16 @@ export async function createJob(formData: FormData) {
 
     if (!user) return { error: "Not authenticated" };
 
+    const { data: profile } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", user.id)
+        .maybeSingle();
+
+    if (profile?.role !== "referrer") {
+        return { error: "Only referrers can post jobs" };
+    }
+
     const parsed = JobSchema.safeParse({
         company: formData.get("company"),
         title: formData.get("title"),
@@ -52,7 +62,7 @@ export async function createJob(formData: FormData) {
         return { error: msg };
     }
 
-    const { company, title, description, location, salaryRange, requirements, notes } = parsed.data;
+    const { company, title, description, location, salaryRange, requirements, notes, jobUrl } = parsed.data;
 
     const { error } = await supabase.from("jobs").insert({
         referrer_id: user.id,
@@ -62,6 +72,7 @@ export async function createJob(formData: FormData) {
         location: location || null,
         salary_range: salaryRange || null,
         requirements: requirements.length > 0 ? requirements : null,
+        job_url: jobUrl || null,
     });
 
     if (error) return { error: error.message };

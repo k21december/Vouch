@@ -15,6 +15,7 @@ export default function SignupPage() {
     const [password, setPassword] = useState("");
     const [showPw, setShowPw] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
 
     async function handleSubmit(e: React.FormEvent) {
@@ -22,8 +23,16 @@ export default function SignupPage() {
         setError(null);
         setLoading(true);
 
-        const supabase = createClient();
-        const { error } = await supabase.auth.signUp({
+        let supabase;
+        try {
+            supabase = createClient();
+        } catch {
+            setError("Supabase is not configured.");
+            setLoading(false);
+            return;
+        }
+
+        const { data, error } = await supabase.auth.signUp({
             email,
             password,
             options: { emailRedirectTo: `${window.location.origin}/onboarding` },
@@ -31,6 +40,12 @@ export default function SignupPage() {
 
         if (error) {
             setError(error.message);
+            setLoading(false);
+            return;
+        }
+
+        if (!data.session) {
+            setNotice("Check your email to confirm your account, then sign in.");
             setLoading(false);
             return;
         }
@@ -90,6 +105,12 @@ export default function SignupPage() {
                             <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-red-500/8 border border-red-500/15 text-red-400 text-sm mb-5">
                                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
                                 <span>{error}</span>
+                            </div>
+                        )}
+
+                        {notice && (
+                            <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm mb-5">
+                                {notice}
                             </div>
                         )}
 

@@ -1,4 +1,8 @@
-import Screen from "@/features/discover/screen";
+import { redirectForRole } from "@/lib/auth/redirectForRole";
+
 export default function Page() {
-  return <Screen />;
+    return redirectForRole({
+        candidate: "/candidate/discover",
+        referrer: "/referrer/dashboard",
+    });
 }

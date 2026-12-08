@@ -3,7 +3,6 @@ import "@/styles/candidate.css";
 import "@/styles/referrer.css";
 import { Outfit, Space_Grotesk } from "next/font/google";
 import { ThemeProvider } from "@/lib/auth/ThemeProvider";
-import DevToolbar from "@/components/debug/DevToolbar";
 import AppShell from "@/components/layout/AppShell";
 import AppBackground from "@/components/layout/AppBackground";
 import PageTransition from "@/components/layout/PageTransition";
@@ -38,7 +37,6 @@ export default function RootLayout({
                 {children}
               </PageTransition>
             </AppShell>
-            <DevToolbar />
           </AppBackground>
         </ThemeProvider>
       </body>

@@ -17,6 +17,11 @@ interface MatchData {
     skills: string[];
     domains: string[];
     intentRole: string;
+    status: "pending" | "accepted" | "declined";
+    yourResponse: "pending" | "accepted" | "declined";
+    theirResponse: "pending" | "accepted" | "declined";
+    portfolioPath: string | null;
+    portfolioUrl: string | null;
 }
 
 const DECLINE_REASONS = [
@@ -30,9 +35,11 @@ const DECLINE_REASONS = [
 export default function DashboardClient({
     matches: initialMatches,
     referrerName,
+    loadError = false,
 }: {
     matches: MatchData[];
     referrerName: string;
+    loadError?: boolean;
 }) {
     const [matches, setMatches] = useState(initialMatches);
     const [isPending, startTransition] = useTransition();
@@ -48,7 +55,17 @@ export default function DashboardClient({
             if (result.error) {
                 setFeedback({ type: "error", message: result.error });
             } else {
-                setMatches((prev) => prev.filter((m) => m.id !== matchId));
+                setMatches((prev) =>
+                    prev.map((m) =>
+                        m.id === matchId
+                            ? {
+                                ...m,
+                                yourResponse: "accepted",
+                                status: m.theirResponse === "accepted" ? "accepted" : "pending",
+                            }
+                            : m
+                    )
+                );
                 setFeedback({ type: "success", message: "Candidate accepted!" });
             }
         });
@@ -85,8 +102,13 @@ export default function DashboardClient({
                     Referrer Dashboard
                 </h1>
                 <p style={{ color: "rgba(255,255,255,0.6)", marginTop: 4 }}>
-                    Welcome, {referrerName}. You have {matches.length} candidates to review.
+                    Welcome, {referrerName || "there"}. You have {matches.filter((m) => m.yourResponse === "pending").length} candidates waiting on you.
                 </p>
+                {loadError && (
+                    <p style={{ color: "#fbbf24", marginTop: 8 }}>
+                        Matches are unavailable. Apply the latest Supabase migrations, then reload.
+                    </p>
+                )}
             </header>
 
             {feedback && (
@@ -216,6 +238,44 @@ export default function DashboardClient({
                             <span>Intent: {(match.breakdown.intentFit * 100).toFixed(0)}%</span>
                         </div>
 
+                        {(match.portfolioPath || match.portfolioUrl) && (
+                            <p style={{ margin: "0 0 12px" }}>
+                                <a
+                                    href={
+                                        match.portfolioPath
+                                            ? `/api/portfolio/signed-url?candidateId=${match.candidateId}`
+                                            : match.portfolioUrl ?? "#"
+                                    }
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: "#93c5fd", fontSize: 13 }}
+                                >
+                                    View portfolio
+                                </a>
+                            </p>
+                        )}
+
+                        {match.status === "accepted" ? (
+                            <a
+                                href={`/matches/${match.id}`}
+                                style={{
+                                    display: "inline-block",
+                                    padding: "10px 16px",
+                                    borderRadius: 8,
+                                    background: "#fff",
+                                    color: "#000",
+                                    fontWeight: 600,
+                                    fontSize: 14,
+                                    textDecoration: "none",
+                                }}
+                            >
+                                Open chat
+                            </a>
+                        ) : match.yourResponse === "accepted" ? (
+                            <p style={{ color: "rgba(255,255,255,0.5)", margin: 0 }}>
+                                Waiting for the candidate to accept.
+                            </p>
+                        ) : (
                         <div style={{ display: "flex", gap: 8 }}>
                             <button
                                 onClick={() => handleAccept(match.id, match.candidateId)}
@@ -295,6 +355,7 @@ export default function DashboardClient({
                                 </button>
                             )}
                         </div>
+                        )}
                     </div>
                 ))}
             </div>

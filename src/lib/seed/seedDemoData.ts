@@ -1,6 +1,6 @@
 import "server-only";
 
-import { adminClient } from "@/lib/supabase/admin";
+import { getAdminClient } from "@/lib/supabase/admin";
 import { generateMatches } from "@/lib/matching/generateMatches";
 
 const SKILLS = ["React", "Node", "Python", "SQL", "Finance", "ML", "Security", "Product", "Systems", "Data"];
@@ -78,8 +78,19 @@ export async function seedDemoData(): Promise<{
     errors: string[];
 }> {
     const errors: string[] = [];
+    const password = process.env.DEMO_USER_PASSWORD?.trim() ?? "";
+    if (password.length < 8) {
+        return {
+            referrersCreated: 0,
+            candidatesCreated: 0,
+            matchResult: { matchesInserted: 0, errors: [] },
+            errors: ["Set DEMO_USER_PASSWORD to a password of at least 8 characters before seeding."],
+        };
+    }
 
-    const { count: existingCount } = await adminClient
+    const admin = getAdminClient();
+
+    const { count: existingCount } = await admin
         .from("candidate_profiles")
         .select("*", { count: "exact", head: true });
 
@@ -98,9 +109,9 @@ export async function seedDemoData(): Promise<{
         const firstName = pick(FIRST_NAMES, i + 80);
         const lastName = pick(LAST_NAMES, i);
 
-        const { data: authUser, error: authErr } = await adminClient.auth.admin.createUser({
+        const { data: authUser, error: authErr } = await admin.auth.admin.createUser({
             email,
-            password: `VouchDemo2026!_${i}`,
+            password,
             email_confirm: true,
             user_metadata: {
                 role: "referrer",
@@ -110,7 +121,7 @@ export async function seedDemoData(): Promise<{
         });
 
         if (authErr || !authUser.user) {
-            const { data: existing } = await adminClient.auth.admin.listUsers();
+            const { data: existing } = await admin.auth.admin.listUsers();
             const found = existing?.users?.find((u) => u.email === email);
             if (found) {
                 referrerIds.push(found.id);
@@ -123,7 +134,7 @@ export async function seedDemoData(): Promise<{
         const uid = authUser.user.id;
         referrerIds.push(uid);
 
-        await adminClient.from("profiles").upsert({
+        await admin.from("profiles").upsert({
             id: uid,
             role: "referrer",
             email,
@@ -132,7 +143,7 @@ export async function seedDemoData(): Promise<{
             company: pick(COMPANIES, i),
         });
 
-        await adminClient.from("referrer_profiles").upsert({
+        await admin.from("referrer_profiles").upsert({
             user_id: uid,
             company: pick(COMPANIES, i),
             job_title: pick(["Engineering Manager", "Staff Engineer", "Tech Lead", "VP Engineering", "Director"], i),
@@ -149,9 +160,9 @@ export async function seedDemoData(): Promise<{
         const firstName = pick(FIRST_NAMES, i);
         const lastName = pick(LAST_NAMES, i + 5);
 
-        const { data: authUser, error: authErr } = await adminClient.auth.admin.createUser({
+        const { data: authUser, error: authErr } = await admin.auth.admin.createUser({
             email,
-            password: `VouchDemo2026!_c${i}`,
+            password,
             email_confirm: true,
             user_metadata: {
                 role: "candidate",
@@ -161,7 +172,7 @@ export async function seedDemoData(): Promise<{
         });
 
         if (authErr || !authUser.user) {
-            const { data: existing } = await adminClient.auth.admin.listUsers();
+            const { data: existing } = await admin.auth.admin.listUsers();
             const found = existing?.users?.find((u) => u.email === email);
             if (found) {
                 candidateIds.push(found.id);
@@ -181,7 +192,7 @@ export async function seedDemoData(): Promise<{
         let impactScore: number;
 
         if (i < 10) {
-            const ref = await adminClient
+            const ref = await admin
                 .from("referrer_profiles")
                 .select("*")
                 .eq("user_id", referrerIds[i])
@@ -203,7 +214,7 @@ export async function seedDemoData(): Promise<{
         } else if (i >= 110) {
             const badIndex = i - 110;
             const refIdx = badIndex % referrerIds.length;
-            const ref = await adminClient
+            const ref = await admin
                 .from("referrer_profiles")
                 .select("*")
                 .eq("user_id", referrerIds[refIdx])
@@ -234,7 +245,7 @@ export async function seedDemoData(): Promise<{
             impactScore = 30 + ((i * 7) % 60);
         }
 
-        await adminClient.from("profiles").upsert({
+        await admin.from("profiles").upsert({
             id: uid,
             role: "candidate",
             email,
@@ -242,7 +253,7 @@ export async function seedDemoData(): Promise<{
             last_name: lastName,
         });
 
-        await adminClient.from("candidate_profiles").upsert({
+        await admin.from("candidate_profiles").upsert({
             user_id: uid,
             seniority,
             skills,

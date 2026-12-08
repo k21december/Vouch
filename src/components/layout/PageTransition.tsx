@@ -14,36 +14,23 @@ export default function PageTransition({
     const { role } = useTheme();
     const pathname = usePathname();
     const [isTransitioning, setIsTransitioning] = useState(false);
-
-    const [transitionAccent, setTransitionAccent] = useState("--accent-indigo");
-
-    // Ref to track previous path
+    const transitionAccent = role === "referrer" ? "--accent-teal" : "--accent-indigo";
     const prevPath = useRef(pathname);
 
     useEffect(() => {
-        // Only trigger on specific route navigations (not role changes)
         const isHomeNav = pathname === "/" && prevPath.current !== "/";
-        const isDiscoverNav = pathname === "/discover" && prevPath.current === "/";
+        const isDiscoverNav = pathname === "/candidate/discover" && prevPath.current === "/";
+        prevPath.current = pathname;
 
-        if (isHomeNav || isDiscoverNav) {
-            // Use CURRENT role for route transitions
-            if (role === "referrer") {
-                setTransitionAccent("--accent-teal");
-            } else {
-                setTransitionAccent("--accent-indigo");
-            }
+        if (!isHomeNav && !isDiscoverNav) return;
 
-            setIsTransitioning(true);
-            const timer = setTimeout(() => setIsTransitioning(false), 450);
-
-            prevPath.current = pathname;
-
-            return () => clearTimeout(timer);
-        } else {
-            // Update ref even if no transition
-            prevPath.current = pathname;
-        }
-    }, [role, pathname]);
+        const start = window.setTimeout(() => setIsTransitioning(true), 0);
+        const end = window.setTimeout(() => setIsTransitioning(false), 450);
+        return () => {
+            window.clearTimeout(start);
+            window.clearTimeout(end);
+        };
+    }, [pathname]);
 
     return (
         <>
