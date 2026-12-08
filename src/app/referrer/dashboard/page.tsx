@@ -12,12 +12,12 @@ export default async function ReferrerDashboardPage() {
 
     const { data: profile } = await supabase
         .from("profiles")
-        .select("role, first_name, last_name")
+        .select("role, full_name, first_name, last_name")
         .eq("id", user.id)
         .single();
 
     if (!profile || profile.role !== "referrer") {
-        redirect("/");
+        redirect(profile?.role === "candidate" ? "/candidate" : "/onboarding");
     }
 
     let formattedMatches: {
@@ -30,47 +30,46 @@ export default async function ReferrerDashboardPage() {
         skills: string[];
         domains: string[];
         intentRole: string;
+        status: "pending" | "accepted" | "declined";
+        yourResponse: "pending" | "accepted" | "declined";
+        theirResponse: "pending" | "accepted" | "declined";
+        portfolioPath: string | null;
+        portfolioUrl: string | null;
     }[] = [];
+    let loadError = false;
 
     try {
-        const { data: decidedMatchIds } = await supabase
-            .from("decisions")
-            .select("match_id")
-            .eq("referrer_id", user.id);
-
-        const excludeIds = (decidedMatchIds ?? []).map((d) => d.match_id);
-
-        let query = supabase
+        const { data: matches, error } = await supabase
             .from("matches")
             .select(`
           id,
           candidate_id,
           score,
           breakdown,
-          candidate_profiles!inner (
-            user_id,
+          status,
+          candidate_response,
+          referrer_response,
+          candidate_profiles (
             seniority,
             skills,
             domains,
             intent_role,
-            impact_score
+            portfolio_path,
+            portfolio_url
           ),
           profiles!matches_candidate_id_fkey (
+            full_name,
             first_name,
             last_name
           )
         `)
             .eq("referrer_id", user.id)
+            .neq("status", "declined")
             .order("score", { ascending: false })
-            .limit(15);
-
-        if (excludeIds.length > 0) {
-            query = query.not("id", "in", `(${excludeIds.join(",")})`);
-        }
-
-        const { data: matches, error } = await query;
+            .limit(30);
 
         if (error) {
+            loadError = true;
             console.error("Failed to fetch matches:", error.message);
         }
 
@@ -81,20 +80,28 @@ export default async function ReferrerDashboardPage() {
                 ? m.candidate_profiles[0]
                 : m.candidate_profiles;
             const p = Array.isArray(m.profiles) ? m.profiles[0] : m.profiles;
+            const fullName = p?.full_name?.trim();
+            const joined = `${p?.first_name ?? ""} ${p?.last_name ?? ""}`.trim();
 
             return {
                 id: m.id,
                 candidateId: m.candidate_id,
                 score: Number(m.score),
                 breakdown: m.breakdown as { roleAlignment: number; riskReduction: number; intentFit: number },
-                candidateName: `${p?.first_name ?? "Unknown"} ${p?.last_name ?? ""}`.trim(),
+                candidateName: fullName || joined || "Unknown",
                 seniority: cp?.seniority ?? "unknown",
                 skills: cp?.skills ?? [],
                 domains: cp?.domains ?? [],
                 intentRole: cp?.intent_role ?? "",
+                status: m.status,
+                yourResponse: m.referrer_response,
+                theirResponse: m.candidate_response,
+                portfolioPath: cp?.portfolio_path ?? null,
+                portfolioUrl: cp?.portfolio_url ?? null,
             };
         });
     } catch (err) {
+        loadError = true;
         console.error("Dashboard data fetch failed (tables may not exist yet):", err);
     }
 
@@ -102,7 +109,11 @@ export default async function ReferrerDashboardPage() {
         <div style={{ minHeight: "100vh", padding: "24px" }}>
             <DashboardClient
                 matches={formattedMatches}
-                referrerName={`${profile.first_name ?? ""} ${profile.last_name ?? ""}`.trim()}
+                referrerName={
+                    profile.full_name?.trim()
+                    || `${profile.first_name ?? ""} ${profile.last_name ?? ""}`.trim()
+                }
+                loadError={loadError}
             />
         </div>
     );

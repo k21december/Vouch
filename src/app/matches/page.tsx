@@ -1,10 +1,8 @@
-import MatchesScreen from "@/features/matches/screen";
-
-export const metadata = {
-  title: "Matches | Vouch",
-  description: "Your mutual matches",
-};
+import { redirectForRole } from "@/lib/auth/redirectForRole";
 
 export default function Page() {
-  return <MatchesScreen />;
+    return redirectForRole({
+        candidate: "/candidate/matches",
+        referrer: "/referrer/dashboard",
+    });
 }

@@ -1,11 +1,8 @@
 import "server-only";
 
-import { adminClient } from "@/lib/supabase/admin";
+import { getAdminClient } from "@/lib/supabase/admin";
 import { computeScore } from "./score";
-import type { Database, Json } from "@/lib/supabase/database.types";
-
-type CandidateProfile = Database["public"]["Tables"]["candidate_profiles"]["Row"];
-type ReferrerProfile = Database["public"]["Tables"]["referrer_profiles"]["Row"];
+import type { Json } from "@/lib/supabase/database.types";
 
 const TOP_N_PER_REFERRER = 25;
 
@@ -14,8 +11,9 @@ export async function generateMatches(): Promise<{
     errors: string[];
 }> {
     const errors: string[] = [];
+    const admin = getAdminClient();
 
-    const { data: candidates, error: cErr } = await adminClient
+    const { data: candidates, error: cErr } = await admin
         .from("candidate_profiles")
         .select("*");
 
@@ -23,7 +21,7 @@ export async function generateMatches(): Promise<{
         return { matchesInserted: 0, errors: [`Failed to fetch candidates: ${cErr?.message}`] };
     }
 
-    const { data: referrers, error: rErr } = await adminClient
+    const { data: referrers, error: rErr } = await admin
         .from("referrer_profiles")
         .select("*");
 
@@ -49,7 +47,7 @@ export async function generateMatches(): Promise<{
             breakdown: s.breakdown as unknown as Json,
         }));
 
-        const { error: upsertErr, count } = await adminClient
+        const { error: upsertErr, count } = await admin
             .from("matches")
             .upsert(rows, {
                 onConflict: "candidate_id,referrer_id",
@@ -65,7 +63,7 @@ export async function generateMatches(): Promise<{
     }
 
     if (errors.length === 0) {
-        await adminClient.from("events").insert({
+        await admin.from("events").insert({
             type: "match_generated",
             payload: {
                 totalMatches: matchesInserted,

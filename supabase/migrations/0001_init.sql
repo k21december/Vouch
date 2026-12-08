@@ -30,14 +30,17 @@ create table if not exists profiles (
 
 alter table profiles enable row level security;
 
+drop policy if exists "Users can read own profile" on profiles;
 create policy "Users can read own profile"
   on profiles for select
   using (auth.uid() = id);
 
+drop policy if exists "Users can insert own profile" on profiles;
 create policy "Users can insert own profile"
   on profiles for insert
   with check (auth.uid() = id);
 
+drop policy if exists "Users can update own profile" on profiles;
 create policy "Users can update own profile"
   on profiles for update
   using (auth.uid() = id);
@@ -58,14 +61,17 @@ create table if not exists candidate_profiles (
 
 alter table candidate_profiles enable row level security;
 
+drop policy if exists "Users can read own candidate profile" on candidate_profiles;
 create policy "Users can read own candidate profile"
   on candidate_profiles for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert own candidate profile" on candidate_profiles;
 create policy "Users can insert own candidate profile"
   on candidate_profiles for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update own candidate profile" on candidate_profiles;
 create policy "Users can update own candidate profile"
   on candidate_profiles for update
   using (auth.uid() = user_id);
@@ -87,19 +93,23 @@ create table if not exists referrer_profiles (
 
 alter table referrer_profiles enable row level security;
 
+drop policy if exists "Users can read own referrer profile" on referrer_profiles;
 create policy "Users can read own referrer profile"
   on referrer_profiles for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert own referrer profile" on referrer_profiles;
 create policy "Users can insert own referrer profile"
   on referrer_profiles for insert
   with check (auth.uid() = user_id);
 
+drop policy if exists "Users can update own referrer profile" on referrer_profiles;
 create policy "Users can update own referrer profile"
   on referrer_profiles for update
   using (auth.uid() = user_id);
 
 -- Referrers can view candidate profiles only if a match links them
+drop policy if exists "Referrers can view matched candidate profiles" on candidate_profiles;
 create policy "Referrers can view matched candidate profiles"
   on candidate_profiles for select
   using (
@@ -126,10 +136,12 @@ create table if not exists matches (
 
 alter table matches enable row level security;
 
+drop policy if exists "Candidates can read own matches" on matches;
 create policy "Candidates can read own matches"
   on matches for select
   using (auth.uid() = candidate_id);
 
+drop policy if exists "Referrers can read own matches" on matches;
 create policy "Referrers can read own matches"
   on matches for select
   using (auth.uid() = referrer_id);
@@ -152,6 +164,7 @@ create table if not exists decisions (
 
 alter table decisions enable row level security;
 
+drop policy if exists "Referrers can insert decisions for their matches" on decisions;
 create policy "Referrers can insert decisions for their matches"
   on decisions for insert
   with check (
@@ -163,10 +176,12 @@ create policy "Referrers can insert decisions for their matches"
     )
   );
 
+drop policy if exists "Referrers can read own decisions" on decisions;
 create policy "Referrers can read own decisions"
   on decisions for select
   using (auth.uid() = referrer_id);
 
+drop policy if exists "Candidates can read decisions about them" on decisions;
 create policy "Candidates can read decisions about them"
   on decisions for select
   using (auth.uid() = candidate_id);
@@ -185,10 +200,12 @@ create table if not exists events (
 
 alter table events enable row level security;
 
+drop policy if exists "Users can read own events" on events;
 create policy "Users can read own events"
   on events for select
   using (auth.uid() = user_id);
 
+drop policy if exists "Users can insert own events" on events;
 create policy "Users can insert own events"
   on events for insert
   with check (auth.uid() = user_id);

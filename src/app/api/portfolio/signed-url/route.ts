@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { adminClient } from "@/lib/supabase/admin";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
     const supabase = await createServerSupabase();
     const {
         data: { user },
@@ -12,23 +11,32 @@ export async function GET() {
         return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
+    const candidateId = request.nextUrl.searchParams.get("candidateId") ?? user.id;
+
     const { data: cp } = await supabase
         .from("candidate_profiles")
-        .select("portfolio_path")
-        .eq("user_id", user.id)
-        .single();
+        .select("portfolio_path, portfolio_url")
+        .eq("user_id", candidateId)
+        .maybeSingle();
 
-    if (!cp?.portfolio_path) {
-        return NextResponse.json({ error: "No portfolio uploaded" }, { status: 404 });
+    if (!cp) {
+        return new NextResponse("Portfolio is not available", { status: 404 });
     }
 
-    const { data, error } = await adminClient.storage
+    if (!cp.portfolio_path) {
+        if (cp.portfolio_url && /^https?:\/\//.test(cp.portfolio_url)) {
+            return NextResponse.redirect(cp.portfolio_url);
+        }
+        return new NextResponse("No portfolio uploaded", { status: 404 });
+    }
+
+    const { data, error } = await supabase.storage
         .from("portfolios")
         .createSignedUrl(cp.portfolio_path, 3600);
 
     if (error || !data?.signedUrl) {
-        return NextResponse.json({ error: "Failed to generate URL" }, { status: 500 });
+        return new NextResponse("Portfolio is not available", { status: 404 });
     }
 
-    return NextResponse.json({ url: data.signedUrl });
+    return NextResponse.redirect(data.signedUrl);
 }

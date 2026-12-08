@@ -1,10 +1,8 @@
-import PortfolioScreen from "@/features/portfolio/screen";
-
-export const metadata = {
-    title: "Portfolio | Vouch",
-    description: "Showcase your work",
-};
+import { redirectForRole } from "@/lib/auth/redirectForRole";
 
 export default function Page() {
-    return <PortfolioScreen />;
+    return redirectForRole({
+        candidate: "/candidate/profile",
+        referrer: "/referrer/dashboard",
+    });
 }

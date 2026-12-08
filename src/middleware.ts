@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getServerSupabaseConfig, SupabaseConfigError } from "@/lib/supabase/env";
 
 const PROTECTED_PREFIXES = [
     "/onboarding",
@@ -10,17 +11,29 @@ const PROTECTED_PREFIXES = [
     "/matches",
     "/settings",
     "/portfolio",
+    "/requests",
+    "/chats",
+    "/post-job",
+    "/profile",
 ];
 
 const AUTH_PAGES = ["/login", "/signup"];
 
 export async function middleware(request: NextRequest) {
     let supabaseResponse = NextResponse.next({ request });
+    const { pathname } = request.nextUrl;
+    const isProtected = PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+    const isAuthPage = AUTH_PAGES.some((prefix) => pathname.startsWith(prefix));
 
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
+    const sendToLogin = () => {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        return NextResponse.redirect(url);
+    };
+
+    try {
+        const { url, anonKey } = getServerSupabaseConfig();
+        const supabase = createServerClient(url, anonKey, {
             cookies: {
                 getAll() {
                     return request.cookies.getAll();
@@ -35,42 +48,41 @@ export async function middleware(request: NextRequest) {
                     );
                 },
             },
-        }
-    );
+        });
 
-    const {
-        data: { user },
-    } = await supabase.auth.getUser();
+        const {
+            data: { user },
+        } = await supabase.auth.getUser();
 
-    const { pathname } = request.nextUrl;
-
-    const isProtected = PROTECTED_PREFIXES.some((p) => pathname.startsWith(p));
-    const isAuthPage = AUTH_PAGES.some((p) => pathname.startsWith(p));
-
-    if (!user && isProtected) {
-        const url = request.nextUrl.clone();
-        url.pathname = "/login";
-        return NextResponse.redirect(url);
-    }
-
-    if (user && isAuthPage) {
-        const { data: profile } = await supabase
-            .from("profiles")
-            .select("role")
-            .eq("id", user.id)
-            .single();
-
-        const url = request.nextUrl.clone();
-
-        if (!profile?.role) {
-            url.pathname = "/onboarding";
-        } else if (profile.role === "candidate") {
-            url.pathname = "/candidate";
-        } else {
-            url.pathname = "/referrer";
+        if (!user && isProtected) {
+            return sendToLogin();
         }
 
-        return NextResponse.redirect(url);
+        if (user && isAuthPage) {
+            const { data: profile } = await supabase
+                .from("profiles")
+                .select("role")
+                .eq("id", user.id)
+                .single();
+
+            const redirectUrl = request.nextUrl.clone();
+            if (!profile?.role) {
+                redirectUrl.pathname = "/onboarding";
+            } else if (profile.role === "candidate") {
+                redirectUrl.pathname = "/candidate";
+            } else {
+                redirectUrl.pathname = "/referrer";
+            }
+            return NextResponse.redirect(redirectUrl);
+        }
+    } catch (error) {
+        const configured = !(error instanceof SupabaseConfigError);
+        console.error(
+            "[middleware] supabase unavailable",
+            configured ? "unreachable" : "not_configured"
+        );
+        if (isProtected) return sendToLogin();
+        return supabaseResponse;
     }
 
     return supabaseResponse;

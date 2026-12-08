@@ -1,9 +1,8 @@
-import PostJobScreen from "@/features/post-job/screen";
-
-export const metadata = {
-    title: "Post Job | Vouch",
-};
+import { redirectForRole } from "@/lib/auth/redirectForRole";
 
 export default function Page() {
-    return <PostJobScreen />;
+    return redirectForRole({
+        candidate: "/candidate/discover",
+        referrer: "/referrer/post-job",
+    });
 }

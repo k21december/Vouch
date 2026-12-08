@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useRef, useState } from "react";
 import { completeOnboarding } from "./actions";
 
 interface InitialData {
@@ -24,13 +24,16 @@ export default function OnboardingForm({
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [showToast, setShowToast] = useState(false);
+    const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    useEffect(() => {
-        if (!error) return;
-        setShowToast(true);
-        const t = setTimeout(() => setShowToast(false), 4000);
-        return () => clearTimeout(t);
-    }, [error]);
+    function reportError(message: string | null) {
+        setError(message);
+        setShowToast(Boolean(message));
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        if (message) {
+            toastTimer.current = setTimeout(() => setShowToast(false), 4000);
+        }
+    }
 
     function validate(): string | null {
         if (!role) return "Please select a role";
@@ -46,10 +49,10 @@ export default function OnboardingForm({
         e.preventDefault();
         const clientErr = validate();
         if (clientErr) {
-            setError(clientErr);
+            reportError(clientErr);
             return;
         }
-        setError(null);
+        reportError(null);
         setLoading(true);
 
         const fd = new FormData();
@@ -60,7 +63,7 @@ export default function OnboardingForm({
 
         const result = await completeOnboarding(fd);
         if (result?.error) {
-            setError(result.error);
+            reportError(result.error);
             setLoading(false);
         }
     }

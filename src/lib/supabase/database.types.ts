@@ -178,6 +178,10 @@ export interface Database {
                     score: number
                     breakdown: Json
                     created_at: string
+                    status: "pending" | "accepted" | "declined"
+                    candidate_response: "pending" | "accepted" | "declined"
+                    referrer_response: "pending" | "accepted" | "declined"
+                    job_id: string | null
                 }
                 Insert: {
                     id?: string
@@ -186,6 +190,10 @@ export interface Database {
                     score: number
                     breakdown?: Json
                     created_at?: string
+                    status?: "pending" | "accepted" | "declined"
+                    candidate_response?: "pending" | "accepted" | "declined"
+                    referrer_response?: "pending" | "accepted" | "declined"
+                    job_id?: string | null
                 }
                 Update: {
                     id?: string
@@ -194,6 +202,10 @@ export interface Database {
                     score?: number
                     breakdown?: Json
                     created_at?: string
+                    status?: "pending" | "accepted" | "declined"
+                    candidate_response?: "pending" | "accepted" | "declined"
+                    referrer_response?: "pending" | "accepted" | "declined"
+                    job_id?: string | null
                 }
                 Relationships: [
                     {
@@ -206,6 +218,24 @@ export interface Database {
                         foreignKeyName: "matches_referrer_id_fkey"
                         columns: ["referrer_id"]
                         referencedRelation: "profiles"
+                        referencedColumns: ["id"]
+                    },
+                    {
+                        foreignKeyName: "matches_candidate_profile_fkey"
+                        columns: ["candidate_id"]
+                        referencedRelation: "candidate_profiles"
+                        referencedColumns: ["user_id"]
+                    },
+                    {
+                        foreignKeyName: "matches_referrer_profile_fkey"
+                        columns: ["referrer_id"]
+                        referencedRelation: "referrer_profiles"
+                        referencedColumns: ["user_id"]
+                    },
+                    {
+                        foreignKeyName: "matches_job_id_fkey"
+                        columns: ["job_id"]
+                        referencedRelation: "jobs"
                         referencedColumns: ["id"]
                     }
                 ]
@@ -300,8 +330,7 @@ export interface Database {
                     location: string | null
                     salary_range: string | null
                     requirements: string[] | null
-                    embedding: string | null
-                    verified: boolean
+                    job_url: string | null
                     created_at: string
                 }
                 Insert: {
@@ -313,8 +342,7 @@ export interface Database {
                     location?: string | null
                     salary_range?: string | null
                     requirements?: string[] | null
-                    embedding?: string | null
-                    verified?: boolean
+                    job_url?: string | null
                     created_at?: string
                 }
                 Update: {
@@ -326,8 +354,7 @@ export interface Database {
                     location?: string | null
                     salary_range?: string | null
                     requirements?: string[] | null
-                    embedding?: string | null
-                    verified?: boolean
+                    job_url?: string | null
                     created_at?: string
                 }
                 Relationships: [
@@ -437,30 +464,30 @@ export interface Database {
             chat_messages: {
                 Row: {
                     id: string
-                    request_id: string
+                    match_id: string
                     sender_id: string
                     content: string
                     created_at: string
                 }
                 Insert: {
                     id?: string
-                    request_id: string
+                    match_id: string
                     sender_id: string
                     content: string
                     created_at?: string
                 }
                 Update: {
                     id?: string
-                    request_id?: string
+                    match_id?: string
                     sender_id?: string
                     content?: string
                     created_at?: string
                 }
                 Relationships: [
                     {
-                        foreignKeyName: "chat_messages_request_id_fkey"
-                        columns: ["request_id"]
-                        referencedRelation: "requests"
+                        foreignKeyName: "chat_messages_match_id_fkey"
+                        columns: ["match_id"]
+                        referencedRelation: "matches"
                         referencedColumns: ["id"]
                     },
                     {

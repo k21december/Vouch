@@ -1,19 +1,27 @@
+import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { seedDemoData } from "@/lib/seed/seedDemoData";
 
-const ADMIN_EMAILS = (process.env.DEV_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
+function secretsMatch(provided: string, expected: string): boolean {
+    const left = Buffer.from(provided);
+    const right = Buffer.from(expected);
+    if (left.length !== right.length) {
+        timingSafeEqual(left, left);
+        return false;
+    }
+    return timingSafeEqual(left, right);
+}
 
 export async function POST(request: NextRequest) {
-    const authHeader = request.headers.get("x-admin-email");
+    const expected = process.env.SEED_SECRET?.trim() ?? "";
+    const provided = request.headers.get("x-seed-secret") ?? "";
 
-    if (!authHeader || !ADMIN_EMAILS.includes(authHeader.toLowerCase())) {
-        return NextResponse.json(
-            { error: "Unauthorized. Set x-admin-email header to a DEV_ADMIN_EMAILS value." },
-            { status: 401 }
-        );
+    if (!expected) {
+        return NextResponse.json({ error: "Seed endpoint is disabled." }, { status: 503 });
+    }
+
+    if (!provided || !secretsMatch(provided, expected)) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     try {
