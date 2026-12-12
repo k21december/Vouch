@@ -17,6 +17,41 @@ Baseline right after importing `cursor/finish-vouch-flow-dead` (Node 24, `npm ci
 
 Fix: `createServerSupabase()` read the Supabase config before calling `cookies()`. During `next build`, Next only learns that a page is dynamic when it calls `cookies()`, so the config check threw first and the build tried to prerender a signed-in page. Calling `cookies()` first makes those pages dynamic. Without that order, any build without a real anon key (CI, a fresh clone) fails.
 
+## Database tests (`npm run test:db`)
+
+```bash
+npm run test:db
+```
+
+`scripts/test-db.sh` builds a throwaway Postgres 17 cluster in a `mktemp` dir (unix socket only, superuser named `postgres` like on Supabase) and loads `tests/db/00_supabase_shim.sql`. It then applies every `supabase/migrations/*.sql` in filename order and runs `tests/db/[1-9]*.sql`, all with `ON_ERROR_STOP=1`. An `EXIT` trap stops the server and deletes the dir. It never connects to a Supabase project.
+
+The shim stands in for what Supabase provides: the `anon`/`authenticated`/`service_role` roles (`service_role` has `BYPASSRLS`), `auth.users`, `auth.uid()`/`auth.role()`/`auth.jwt()` reading `request.jwt.claims`, minimal `storage.buckets`/`storage.objects`/`storage.foldername()`, and the `supabase_realtime` publication. It also copies Supabase's default privileges, so every new table and function in `public` is granted to the three API roles. Without that, a privacy test would pass for the wrong reason (nobody has any grant at all).
+
+Tests act as a user inside a transaction:
+
+```sql
+begin;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"<uuid>","role":"authenticated"}';
+-- DO blocks RAISE EXCEPTION on failure; expected denials are caught with
+-- EXCEPTION WHEN insufficient_privilege.
+rollback;
+```
+
+**Server binaries.** The script uses `$PG_BIN` if set, then `/usr/lib/postgresql/17/bin`, then `.tools/pg17/...`. This machine only had the Postgres client package and no root, so the server was unpacked locally (apt checks the package signature; nothing is installed system-wide):
+
+```bash
+mkdir -p .tools/dl && (cd .tools/dl && apt-get download postgresql-17)
+dpkg-deb -x .tools/dl/postgresql-17_*.deb .tools/pg17
+```
+
+**Fixes to existing migrations.** A fresh database could not apply them in order. Two small changes, neither of which changes anything for a database that already ran them:
+
+- `0001_init.sql` ran `create extension vector` unconditionally. Nothing uses pgvector, and plain Postgres doesn't ship it, so it now runs only when the extension is available.
+- `0001_init.sql` created the policy "Referrers can view matched candidate profiles" (which reads `matches`) above the `create table matches`. It was moved below. `0005` drops and recreates the same policy anyway.
+
+The duplicate `profiles` creation in `0000_create_profiles.sql` and `0001_init.sql` was not a problem: both use `create table if not exists`, so `0000`'s version (nullable `role`, plus `full_name`, `phone`, `portfolio`, `previous_state`, `updated_at`) is the one that exists.
+
 ## Stack
 
 - Next.js (App Router), React, TypeScript, Tailwind

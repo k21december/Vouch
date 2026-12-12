@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Throwaway Postgres 17 cluster: shim -> migrations -> tests/db/[1-9]*.sql.
+# Exits non-zero on the first failing statement. Leaves nothing behind.
+set -euo pipefail
+export LC_ALL=C  # deterministic filename order for the globs below
+shopt -s nullglob
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SYS_BIN=/usr/lib/postgresql/17/bin
+LOCAL_BIN="$ROOT/.tools/pg17/usr/lib/postgresql/17/bin"
+
+# Server binaries: $PG_BIN, the system install, or a package extracted into .tools/ (see README).
+if [[ -z "${PG_BIN:-}" ]]; then
+  if [[ -x "$SYS_BIN/initdb" ]]; then PG_BIN=$SYS_BIN
+  elif [[ -x "$LOCAL_BIN/initdb" ]]; then PG_BIN=$LOCAL_BIN
+  else
+    echo "No Postgres 17 server binaries. Without root, run:" >&2
+    echo "  mkdir -p .tools/dl && (cd .tools/dl && apt-get download postgresql-17) && dpkg-deb -x .tools/dl/postgresql-17_*.deb .tools/pg17" >&2
+    exit 1
+  fi
+fi
+PSQL_BIN=$(command -v psql || echo "$SYS_BIN/psql")
+
+TMP=$(mktemp -d)
+cleanup() {
+  "$PG_BIN/pg_ctl" -D "$TMP/data" -m immediate stop >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# Unix socket only, inside our private mktemp dir, so no port can clash with
+# another server; the port number only names the socket file.
+PORT=54329
+
+"$PG_BIN/initdb" -D "$TMP/data" -U postgres --auth=trust -E UTF8 --no-locale >"$TMP/initdb.log" 2>&1 \
+  || { cat "$TMP/initdb.log" >&2; exit 1; }
+"$PG_BIN/pg_ctl" -D "$TMP/data" -l "$TMP/server.log" -w \
+  -o "-k $TMP -p $PORT -c listen_addresses='' -c fsync=off -c wal_level=logical" start >/dev/null \
+  || { cat "$TMP/server.log" >&2; exit 1; }
+
+run() {
+  echo "-> ${1#"$ROOT"/}"
+  PGOPTIONS="-c client_min_messages=warning" "$PSQL_BIN" -X -q -h "$TMP" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$1" >/dev/null
+}
+
+run "$ROOT/tests/db/00_supabase_shim.sql"
+for f in "$ROOT"/supabase/migrations/*.sql; do run "$f"; done
+for f in "$ROOT"/tests/db/[1-9]*.sql; do run "$f"; done
+
+echo "test:db passed"

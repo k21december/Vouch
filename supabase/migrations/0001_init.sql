@@ -5,7 +5,13 @@
 -- EXTENSION
 -- ============================================================
 
-create extension if not exists vector;
+-- Unused by any table; conditional so a plain Postgres without pgvector can apply this file.
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'vector') then
+    create extension if not exists vector;
+  end if;
+end $$;
 
 -- ============================================================
 -- PROFILES (base table for all users)
@@ -108,18 +114,6 @@ create policy "Users can update own referrer profile"
   on referrer_profiles for update
   using (auth.uid() = user_id);
 
--- Referrers can view candidate profiles only if a match links them
-drop policy if exists "Referrers can view matched candidate profiles" on candidate_profiles;
-create policy "Referrers can view matched candidate profiles"
-  on candidate_profiles for select
-  using (
-    exists (
-      select 1 from matches
-      where matches.candidate_id = candidate_profiles.user_id
-        and matches.referrer_id = auth.uid()
-    )
-  );
-
 -- ============================================================
 -- MATCHES (service role inserts only)
 -- ============================================================
@@ -147,6 +141,20 @@ create policy "Referrers can read own matches"
   using (auth.uid() = referrer_id);
 
 -- No insert policy: only service_role can insert matches
+
+-- Moved below the matches table: on a fresh database the policy can't
+-- reference a table that doesn't exist yet.
+-- Referrers can view candidate profiles only if a match links them
+drop policy if exists "Referrers can view matched candidate profiles" on candidate_profiles;
+create policy "Referrers can view matched candidate profiles"
+  on candidate_profiles for select
+  using (
+    exists (
+      select 1 from matches
+      where matches.candidate_id = candidate_profiles.user_id
+        and matches.referrer_id = auth.uid()
+    )
+  );
 
 -- ============================================================
 -- DECISIONS
