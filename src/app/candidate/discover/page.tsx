@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { getDeck } from "@/lib/discovery/actions";
-import DeckList from "@/components/discovery/DeckList";
+import { displayName } from "@/lib/profile/displayName";
+import SwipeDeck from "@/components/discovery/SwipeDeck";
 
 export default async function CandidateDiscoverPage() {
     const supabase = await createServerSupabase();
@@ -10,23 +11,29 @@ export default async function CandidateDiscoverPage() {
     } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+    const { data: profile } = await supabase
+        .from("profiles")
+        .select("role, full_name, first_name, last_name")
+        .eq("id", user.id)
+        .maybeSingle();
     if (profile?.role !== "candidate") {
-        redirect(profile?.role === "referrer" ? "/referrer" : "/onboarding");
+        redirect(profile?.role === "referrer" ? "/referrer/discover" : "/onboarding");
     }
 
     const deck = await getDeck();
     if ("error" in deck && deck.error === "Complete your profile first") redirect("/candidate/profile");
 
     return (
-        <div className="mx-auto max-w-3xl">
-            <header className="mb-8">
-                <h1 className="text-3xl font-bold tracking-tight text-white">Find a referrer</h1>
-                <p className="mt-2 text-white/50">
-                    Like the referrers you want to talk to. If they like you back, chat opens.
-                </p>
+        <div className="mx-auto max-w-md">
+            <header className="mb-6">
+                <h1 className="text-2xl font-bold tracking-tight text-white">Find a referrer</h1>
+                <p className="mt-1 text-sm text-white/50">Swipe right to like. If they like you back, chat opens.</p>
             </header>
-            <DeckList cards={"cards" in deck ? deck.cards : []} error={"error" in deck ? deck.error : null} />
+            <SwipeDeck
+                initialCards={"cards" in deck ? deck.cards : []}
+                error={"error" in deck ? deck.error : null}
+                viewerName={displayName(profile)}
+            />
         </div>
     );
 }

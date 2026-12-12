@@ -21,7 +21,7 @@ export default function DashboardClient({ matches, loadError }: { matches: Match
         );
     }
     if (matches.length === 0) {
-        return <p className="text-sm text-white/50">No matches yet. Like a few candidates below.</p>;
+        return <p className="text-sm text-white/50">No matches yet. Like a few candidates in Discover.</p>;
     }
 
     return (

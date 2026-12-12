@@ -1,8 +1,7 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { displayName } from "@/lib/profile/displayName";
-import { getDeck } from "@/lib/discovery/actions";
-import DeckList from "@/components/discovery/DeckList";
+import Link from "next/link";
 import DashboardClient, { type MatchData } from "./DashboardClient";
 
 export default async function ReferrerDashboardPage() {
@@ -21,9 +20,6 @@ export default async function ReferrerDashboardPage() {
     if (!profile || profile.role !== "referrer") {
         redirect(profile?.role === "candidate" ? "/candidate" : "/onboarding");
     }
-
-    const deck = await getDeck();
-    if ("error" in deck && deck.error === "Complete your profile first") redirect("/referrer/profile");
 
     // Legacy pending rows from the old request flow stay hidden until a mutual like upgrades them.
     const { data: matches, error } = await supabase
@@ -57,21 +53,16 @@ export default async function ReferrerDashboardPage() {
     });
 
     return (
-        <div className="mx-auto max-w-3xl p-6">
+        <div className="mx-auto max-w-3xl">
             <header className="mb-8">
-                <h1 className="text-3xl font-bold tracking-tight text-white">Referrer dashboard</h1>
+                <h1 className="text-3xl font-bold tracking-tight text-white">Your matches</h1>
                 <p className="mt-2 text-white/50">
-                    Welcome, {displayName(profile)}. Like candidates you&apos;d refer. If they like you back, chat opens.
+                    Welcome, {displayName(profile)}. Candidates you both liked show up here.{" "}
+                    <Link href="/referrer/discover" className="underline">Discover candidates</Link> ·{" "}
+                    <Link href="/referrer/post-job" className="underline">Post a job</Link>
                 </p>
             </header>
-            <section className="mb-10">
-                <h2 className="mb-4 text-lg font-semibold text-white">Your matches</h2>
-                <DashboardClient matches={formatted} loadError={Boolean(error)} />
-            </section>
-            <section>
-                <h2 className="mb-4 text-lg font-semibold text-white">Discover candidates</h2>
-                <DeckList cards={"cards" in deck ? deck.cards : []} error={"error" in deck ? deck.error : null} />
-            </section>
+            <DashboardClient matches={formatted} loadError={Boolean(error)} />
         </div>
     );
 }

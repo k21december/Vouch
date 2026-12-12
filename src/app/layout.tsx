@@ -1,7 +1,9 @@
 import "@/styles/globals.css";
 import "@/styles/candidate.css";
 import "@/styles/referrer.css";
+import type { Viewport } from "next";
 import { Outfit, Space_Grotesk } from "next/font/google";
+import { Toaster } from "sonner";
 import { ThemeProvider } from "@/lib/auth/ThemeProvider";
 import AppShell from "@/components/layout/AppShell";
 import AppBackground from "@/components/layout/AppBackground";
@@ -20,6 +22,13 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
+// viewport-fit=cover lets env(safe-area-inset-*) report the notch/home-bar insets.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0b1220",
+};
 
 export default function RootLayout({
   children,
@@ -38,6 +47,7 @@ export default function RootLayout({
               </PageTransition>
             </AppShell>
           </AppBackground>
+          <Toaster theme="dark" position="top-center" richColors />
         </ThemeProvider>
       </body>
     </html>
