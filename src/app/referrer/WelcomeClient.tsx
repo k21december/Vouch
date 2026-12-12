@@ -31,8 +31,8 @@ const STEPS = [
     },
     {
         num: 3,
-        title: "Accept or decline",
-        desc: "Review each candidate's profile and portfolio. Accept to refer them, decline to pass.",
+        title: "Swipe on candidates",
+        desc: "Swipe right on candidates you'd refer, left to pass.",
         icon: (
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="9 11 12 14 22 4" />
@@ -42,8 +42,8 @@ const STEPS = [
     },
     {
         num: 4,
-        title: "Intro request sent",
-        desc: "Once you accept, the candidate is notified and the intro is facilitated. Track everything in your dashboard.",
+        title: "Match and chat",
+        desc: "When a candidate likes you back, chat opens. Your matches are in the Matches tab.",
         icon: (
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="22" y1="2" x2="11" y2="13" />
@@ -151,10 +151,10 @@ export default function ReferrerWelcomeClient({ name }: { name: string }) {
                     </Link>
                     <div className="mt-4">
                         <Link
-                            href="/referrer/dashboard"
+                            href="/referrer/discover"
                             className="text-xs text-white/30 no-underline hover:text-white/50 transition-colors"
                         >
-                            Go to dashboard
+                            Start swiping
                         </Link>
                     </div>
                 </div>

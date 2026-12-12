@@ -12,7 +12,7 @@ function Landing({ unavailable }: { unavailable?: boolean }) {
                 Warm intros, with a paper trail
             </h1>
             <p className="mt-4 text-lg text-white/55">
-                Candidates request an intro. Referrers accept or decline. When both accept, the conversation stays in Vouch.
+                Candidates and referrers swipe on each other. When both like each other, chat opens in Vouch.
             </p>
             {unavailable && (
                 <p className="mt-6 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">

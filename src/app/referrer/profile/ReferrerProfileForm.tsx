@@ -246,9 +246,9 @@ export default function ReferrerProfileForm({ initial }: Props) {
                 </div>
             </div>
 
-            {/* Submit */}
             <ProfileSuggestions />
 
+            {/* Submit */}
             <div className="flex items-center justify-end gap-3 mt-8">
                 <button
                     type="submit"

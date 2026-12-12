@@ -27,8 +27,8 @@ const STEPS = [
     },
     {
         num: 3,
-        title: "Request an intro",
-        desc: "Browse referrers and open roles. Request an intro when you want them to vouch for you.",
+        title: "Swipe on referrers",
+        desc: "Swipe right on referrers you want to talk to, left to pass. Their open roles are on each card.",
         icon: (
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -38,8 +38,8 @@ const STEPS = [
     },
     {
         num: 4,
-        title: "Both sides accept",
-        desc: "When you and the referrer both accept, chat opens. Decline if it is not the right fit.",
+        title: "Match and chat",
+        desc: "When a referrer likes you back, it's a match and chat opens.",
         icon: (
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
