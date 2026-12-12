@@ -182,6 +182,7 @@ export interface Database {
                     candidate_response: "pending" | "accepted" | "declined"
                     referrer_response: "pending" | "accepted" | "declined"
                     job_id: string | null
+                    ai_explanation: string | null
                 }
                 Insert: {
                     id?: string
@@ -194,6 +195,7 @@ export interface Database {
                     candidate_response?: "pending" | "accepted" | "declined"
                     referrer_response?: "pending" | "accepted" | "declined"
                     job_id?: string | null
+                    ai_explanation?: string | null
                 }
                 Update: {
                     id?: string
@@ -206,6 +208,7 @@ export interface Database {
                     candidate_response?: "pending" | "accepted" | "declined"
                     referrer_response?: "pending" | "accepted" | "declined"
                     job_id?: string | null
+                    ai_explanation?: string | null
                 }
                 Relationships: [
                     {
@@ -236,6 +239,40 @@ export interface Database {
                         foreignKeyName: "matches_job_id_fkey"
                         columns: ["job_id"]
                         referencedRelation: "jobs"
+                        referencedColumns: ["id"]
+                    }
+                ]
+            }
+            swipes: {
+                Row: {
+                    swiper_id: string
+                    target_id: string
+                    liked: boolean
+                    created_at: string
+                }
+                Insert: {
+                    swiper_id: string
+                    target_id: string
+                    liked: boolean
+                    created_at?: string
+                }
+                Update: {
+                    swiper_id?: string
+                    target_id?: string
+                    liked?: boolean
+                    created_at?: string
+                }
+                Relationships: [
+                    {
+                        foreignKeyName: "swipes_swiper_id_fkey"
+                        columns: ["swiper_id"]
+                        referencedRelation: "profiles"
+                        referencedColumns: ["id"]
+                    },
+                    {
+                        foreignKeyName: "swipes_target_id_fkey"
+                        columns: ["target_id"]
+                        referencedRelation: "profiles"
                         referencedColumns: ["id"]
                     }
                 ]
@@ -534,6 +571,26 @@ export interface Database {
             [_ in never]: never
         }
         Functions: {
+            record_swipe: {
+                Args: {
+                    p_swiper: string
+                    p_target: string
+                    p_liked: boolean
+                    p_score: number
+                    p_breakdown: Json
+                }
+                Returns: {
+                    matched: boolean
+                    match_id: string | null
+                }[]
+            }
+            get_my_contact: {
+                Args: Record<PropertyKey, never>
+                Returns: {
+                    email: string | null
+                    phone: string | null
+                }[]
+            }
             create_request: {
                 Args: {
                     target_referrer_id: string

@@ -12,9 +12,11 @@ export default async function OnboardingPage() {
 
     const { data: profile } = await supabase
         .from("profiles")
-        .select("id, role, full_name, portfolio, phone")
+        .select("id, role, full_name, portfolio")
         .eq("id", user.id)
         .single();
+    // phone is hidden from column reads (0006); the owner gets it from this function.
+    const { data: contact } = await supabase.rpc("get_my_contact").maybeSingle();
 
     if (profile?.role === "candidate") {
         redirect("/candidate/profile");
@@ -30,7 +32,7 @@ export default async function OnboardingPage() {
                 initial={{
                     fullName: profile?.full_name ?? "",
                     portfolio: profile?.portfolio ?? "",
-                    phone: profile?.phone ?? "",
+                    phone: contact?.phone ?? "",
                     role: (profile?.role ?? null) as "candidate" | "referrer" | null,
                 }}
             />

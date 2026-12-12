@@ -23,7 +23,8 @@ export default async function AdminDebugPage() {
 
     const { data: profile } = await supabase
         .from("profiles")
-        .select("*")
+        // Not "*": email/phone have no column grant for signed-in users (0006).
+        .select("id, role, full_name, first_name, last_name, headline, company, location, settings, previous_state, created_at, updated_at")
         .eq("id", user.id)
         .single();
 
