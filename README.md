@@ -142,6 +142,31 @@ Next.js inlines `NEXT_PUBLIC_*` when it builds. Changing those in a host does no
 
 If email confirmation is enabled in Supabase Auth, signup stays on the page and asks the person to confirm before onboarding. If confirmation is off, signup continues straight through.
 
+## AI features
+
+The `src/lib/ai` module provides three server-side helpers:
+
+- `explainMatch(candidate, referrer, breakdown)` — returns a 2-3 sentence explanation of why the pair fits, citing the score breakdown numbers.
+- `suggestProfileEdits(profile, role)` — returns up to 3 short, specific edits to improve a profile for a target role.
+- `suggestReplies(messages, myRole)` — returns 3 short reply options for a chat conversation.
+
+All functions share the same privacy and resilience design:
+
+**PII filter.** Every prompt builder runs `toSafeProfile` on input profiles, which keeps only an allow-listed set of keys (`role`, `full_name`, `headline`, `title`, `company`, `seniority`, `skills`, `interests`, `target_roles`, `years_experience`, `bio`). Email, phone, ids, settings, and any other fields are dropped before the prompt reaches the model.
+
+**Deterministic fallbacks.** If `ANTHROPIC_API_KEY` is not set, or the API returns an error/timeout, each function falls back to a static template:
+- `explainMatch` names the strongest breakdown component (e.g., "This match scores highest on role alignment (0.80)...").
+- `suggestProfileEdits` returns generic tips for common missing fields (headline, fewer than 3 skills, bio).
+- `suggestReplies` returns three fixed polite openers.
+
+**Daily cap.** `underDailyCap(countToday, cap = 30)` is a pure helper; the caller is responsible for counting today's `ai_call` rows in the `events` table (phase 4 will wire the database count).
+
+**No extra dependencies.** The Anthropic call uses the global `fetch` with a 15 s timeout via `AbortSignal.timeout`. Tests inject a fake `fetchImpl` to avoid network I/O.
+
+Environment variables (server-only, never `NEXT_PUBLIC_`):
+- `ANTHROPIC_API_KEY` — required to enable live AI calls.
+- `AI_MODEL` — optional, defaults to `claude-haiku-5-5`.
+
 ## Checks for a live deployment
 
 `GET /api/health` returns JSON and nothing else about the configuration:
