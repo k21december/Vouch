@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { displayName } from "@/lib/profile/displayName";
 import ChatRoom from "./ChatRoom";
+import MatchExplanation from "./MatchExplanation";
 
 export default async function MatchChatPage({
     params,
@@ -55,9 +56,17 @@ export default async function MatchChatPage({
 
     return (
         <div className="mx-auto max-w-2xl">
-            <Link href={backHref} className="text-sm text-white/40 underline">Back</Link>
-            <h1 className="mt-3 text-3xl font-bold text-white">{displayName(other)}</h1>
-            <p className="mb-6 text-sm text-white/40">Fit {Math.round(Number(match.score) * 100)}</p>
+            <header className="mb-4 flex items-center gap-3">
+                <Link href={backHref} aria-label="Back to matches" className="rounded-full px-2 py-1 text-xl text-white/60 hover:text-white focus-visible:outline-2 focus-visible:outline-white">
+                    ←
+                </Link>
+                <div className="min-w-0">
+                    <h1 className="truncate text-xl font-bold text-white">{displayName(other)}</h1>
+                    <p className="text-xs text-white/40">{Math.round(Number(match.score) * 100)}% match</p>
+                </div>
+            </header>
+
+            {match.status === "accepted" && <MatchExplanation matchId={match.id} />}
 
             {match.status === "accepted" ? (
                 <ChatRoom
