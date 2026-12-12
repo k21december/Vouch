@@ -1,7 +1,15 @@
 import type { Database } from "@/lib/supabase/database.types";
 
-type CandidateProfile = Database["public"]["Tables"]["candidate_profiles"]["Row"];
-type ReferrerProfile = Database["public"]["Tables"]["referrer_profiles"]["Row"];
+// Only the fields the score reads, so callers can pass rows loaded with
+// explicit column lists instead of select("*").
+export type CandidateProfile = Pick<
+    Database["public"]["Tables"]["candidate_profiles"]["Row"],
+    "seniority" | "skills" | "domains" | "intent_role" | "impact_score"
+>;
+export type ReferrerProfile = Pick<
+    Database["public"]["Tables"]["referrer_profiles"]["Row"],
+    "seniority" | "refer_roles" | "prefer_skills" | "prefer_domains"
+>;
 
 export interface ScoreBreakdown {
     roleAlignment: number;
