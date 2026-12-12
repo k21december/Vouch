@@ -48,10 +48,8 @@ export async function completeOnboarding(formData: FormData) {
     const { error } = await supabase.from("profiles").upsert(
         {
             id: user.id,
-            email: user.email,
             full_name: fullName,
             portfolio: portfolio || null,
-            phone: phone || null,
             role,
             previous_state: "onboarding_completed",
         },
@@ -59,6 +57,15 @@ export async function completeOnboarding(formData: FormData) {
     );
 
     if (error) return { error: error.message };
+
+    // Separate UPDATE: an upsert reads EXCLUDED.email/phone, which needs the
+    // SELECT grant on those columns that users no longer have (0006).
+    const { error: contactError } = await supabase
+        .from("profiles")
+        .update({ email: user.email, phone: phone || null })
+        .eq("id", user.id);
+
+    if (contactError) return { error: contactError.message };
 
     if (role === "candidate") {
         await supabase.from("candidate_profiles").upsert({ user_id: user.id });

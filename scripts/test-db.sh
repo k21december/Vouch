@@ -38,13 +38,21 @@ PORT=54329
   -o "-k $TMP -p $PORT -c listen_addresses='' -c fsync=off -c wal_level=logical" start >/dev/null \
   || { cat "$TMP/server.log" >&2; exit 1; }
 
+export PGOPTIONS="-c client_min_messages=warning"
+# Exported for the multi-session *.sh tests.
+export PSQL="$PSQL_BIN -X -q -h $TMP -p $PORT -U postgres -d postgres -v ON_ERROR_STOP=1"
+
 run() {
   echo "-> ${1#"$ROOT"/}"
-  PGOPTIONS="-c client_min_messages=warning" "$PSQL_BIN" -X -q -h "$TMP" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$1" >/dev/null
+  case "$1" in
+    *.sh) bash "$1" >/dev/null ;;
+    *) $PSQL -f "$1" >/dev/null ;;
+  esac
 }
 
 run "$ROOT/tests/db/00_supabase_shim.sql"
 for f in "$ROOT"/supabase/migrations/*.sql; do run "$f"; done
-for f in "$ROOT"/tests/db/[1-9]*.sql; do run "$f"; done
+# .sql tests run in one transaction each; .sh tests drive several sessions.
+for f in "$ROOT"/tests/db/[1-9]*.{sql,sh}; do run "$f"; done
 
 echo "test:db passed"

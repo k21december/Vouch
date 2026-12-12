@@ -52,6 +52,25 @@ dpkg-deb -x .tools/dl/postgresql-17_*.deb .tools/pg17
 
 The duplicate `profiles` creation in `0000_create_profiles.sql` and `0001_init.sql` was not a problem: both use `create table if not exists`, so `0000`'s version (nullable `role`, plus `full_name`, `phone`, `portfolio`, `previous_state`, `updated_at`) is the one that exists.
 
+## Swipes, matches and privacy (migration 0006)
+
+**Data.** `swipes(swiper_id, target_id, liked, created_at)` has one row per decision, keyed on the pair. A re-swipe overwrites the row. A match is the existing `matches` row: `record_swipe` sets `candidate_response` and `referrer_response` to `accepted`, and the existing `guard_match_write` trigger derives `status = 'accepted'`, which is what unlocks chat. The server's `score`/`breakdown` are stored on the match. `job_id` stays null because matching is person to person. `ai_explanation` caches the AI text for the match.
+
+**Why `record_swipe` is one `SECURITY DEFINER` function.** "Save my swipe, check whether they liked me, create the match" has to be atomic. If the app ran those as three API calls, a crash between them could leave a mutual like with no match. The function runs them in one transaction. `SECURITY DEFINER` lets it write `swipes` and `matches`, which users have no write grants on, and lets the trigger accept the legacy-row update because the function runs as the table owner.
+
+One transaction isn't enough by itself, though. Under Postgres's default READ COMMITTED, if both people like each other at the same instant, each transaction checks for the other's like before the other has committed, and both see nothing. The function therefore takes a transaction-scoped advisory lock on the pair first, so the second swipe waits for the first to commit and then sees it. `tests/db/35_swipe_race.sh` reproduces this with two sessions and fails if the lock is removed.
+
+**Why `service_role` only.** The score comes from `computeScore` on the server. If users could call `record_swipe` directly through PostgREST, they could pass any score, or swipe as someone else (the function takes `p_swiper` as a parameter). The server action checks the session, computes the score, and calls the function with the service-role client. `swipes` is readable only by the swiper (RLS), so nobody can see who liked them before a match.
+
+**Legacy matches.** `matches` is unique on `(candidate_id, referrer_id)`. A pair with an old `pending` or `declined` row from the request/accept flow gets that row upgraded to `accepted` by `ON CONFLICT DO UPDATE` on a mutual like. With `DO NOTHING`, they would "match" but chat would stay locked.
+
+**Why column grants for PII, not RLS.** RLS decides which *rows* you see. Profiles have to be readable across users (cards, chat headers), so row policies can't hide `email` and `phone`. Column privileges can: `authenticated` gets `SELECT` on every `profiles` column except those two, and `anon` gets none. Asking for `email` fails with `permission denied` instead of silently returning null, so a mistake shows up in testing. A user reads their own contact info through `get_my_contact()`, a definer function that returns only the `auth.uid()` row. A view would be the other option, but it would need its own RLS story, and every existing query on `profiles` would have to move to it.
+
+Consequences in the app:
+- `select("*")` on `profiles` from a user session now fails. The two places that did it (or read `phone`), `/onboarding` and `/admin/debug`, now use explicit columns or `get_my_contact()`.
+- An upsert that includes `email`/`phone` fails too, because `ON CONFLICT DO UPDATE SET email = EXCLUDED.email` reads the column. Onboarding now upserts the public columns and writes email/phone with a plain `UPDATE`. `tests/db/20_privacy.sql` checks both.
+- Users may update only `candidate_response`/`referrer_response` on `matches` (column grant), so a participant can't write their own `ai_explanation`.
+
 ## Stack
 
 - Next.js (App Router), React, TypeScript, Tailwind
@@ -136,7 +155,8 @@ The route does not return the project URL, key material, whether the service-rol
 
 ## Known gaps
 
-- Email and phone live on `profiles`. Matched people, and candidates browsing visible referrers, can read those columns. Hiding them needs a narrower view or function; row policies cannot hide single columns.
+- `record_swipe` needs the candidate's `candidate_profiles` row and the referrer's `referrer_profiles` row to exist (foreign keys from `matches`). Onboarding creates both, so the deck should only show people who finished onboarding.
+- The DB tests run against a local shim, not real Supabase. Run `supabase db push` against a dev project before trusting the policies in production.
 - The score uses skills, domains, seniority, impact, and intent role. The job posting is stored on the match and is not a separate score input.
 - A candidate has one match per referrer, not one per job.
 - Chat realtime depends on the migration adding `chat_messages` to `supabase_realtime`. If that publication is missing, messages still save and show on reload.
