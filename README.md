@@ -1,6 +1,6 @@
 # Vouch
 
-Vouch connects job candidates with people who can refer them. A candidate requests an intro to a referrer or one of their jobs. Both people accept or decline. When both accept, they can chat.
+Vouch connects job candidates with people who can refer them. Candidates and referrers each swipe through profiles of the other role. When two people like each other, a match is created and chat opens.
 
 This repository does not include evidence for a public user count. Earlier copy that said “200+ users during early testing” has been removed.
 
@@ -77,20 +77,31 @@ Consequences in the app:
 - Supabase Auth, Postgres, Storage, and Realtime
 - Vercel can host the app. This repo does not deploy or change a live project on its own.
 
-## How a match works
+## How discovery and matching work (phase 2)
 
-1. A person signs up and picks candidate or referrer during onboarding. The role is stored on `profiles` and a database trigger rejects later changes from the browser.
-2. The candidate completes `candidate_profiles`. The referrer completes `referrer_profiles` and can post a row in `jobs`.
-3. The candidate requests an intro. A server action checks the signed-in user, scores the pair with `computeScore` in `src/lib/matching/score.ts`, and inserts a `matches` row with the service role. The candidate’s response is `accepted`. The referrer’s response starts as `pending`.
-4. Seeded matches, if you run the seed, start `pending` on both sides.
-5. Each person can accept or decline their own response. Chat (`chat_messages`) opens only when `matches.status` is `accepted`, which is both responses accepted. Realtime delivers new messages when the table is in the `supabase_realtime` publication.
+1. A person signs up, picks candidate or referrer during onboarding, and fills in `candidate_profiles` or `referrer_profiles`. Referrers can also post `jobs`.
+2. `/candidate/discover` and `/referrer/dashboard` call the server action `getDeck()` (`src/lib/discovery/actions.ts`). It reads the signed-in user, their role profile, the ids they already swiped, and up to 200 of the newest opposite-role profiles (minus the swiped ones) with their role rows and, for referrers, their jobs. Everything is read with the user's own session, so RLS and the column grants apply.
+3. `buildDeck()` (`src/lib/discovery/deck.ts`, pure, unit-tested) drops the viewer, anyone already swiped, anyone of the same role, anyone with `settings.profile_visible === false` and anyone without a role row (not onboarded; `record_swipe` would hit a foreign key). It scores each pair with `computeScore(candidate, referrer)`, sorts by score then id, and returns the top 20 cards. The card type has no email or phone field, and a test checks no card carries them.
+4. Like or Pass calls `swipe(targetId, liked)`. It validates the input with zod, re-reads both profiles on the server, computes the score, and calls `record_swipe` with the service-role client. A reciprocal like returns `{matched: true, matchId}` and chat opens. Errors come back as `{error}` rather than exceptions, so the UI can show them.
+5. Chat (`chat_messages`) is open only when `matches.status = 'accepted'`. Realtime delivers new messages when the table is in the `supabase_realtime` publication.
 
-Referrers can read a matched candidate’s name, candidate profile, and portfolio file. Candidates can read referrers who leave profile visibility on, and either party can read the other profile once a match exists.
+Referrer cards list the referrer's jobs (title, company) as context. Matching itself is person to person: new matches leave `job_id` null.
+
+**Why scoring stays in TypeScript on the server.** `computeScore` already existed with tests. Porting it to SQL would mean two copies of the same rules that could disagree. Running it in a server action keeps it next to the code that uses it, and it's cheap: scoring 200 profiles is a few milliseconds. The limit is scale. The pool is capped at 200 newest profiles (marked with a `shortcut:` comment), and a large user base would need precomputed scores in the database.
+
+**Why the client never sends a score.** The score is stored on the match and shown to both people and to the AI explanation later. If `swipe()` accepted a score, anyone could call the server action with `score: 1`. So `swipe()` takes only the target id and like/pass, loads both profiles itself, and computes the score. `record_swipe` can only be executed by `service_role`, so the browser can't call it through PostgREST either. The target is read with the user's session, so a guessed id for a hidden profile reads as "not available".
+
+**The old intro/accept flow is gone.** `expressInterest`, `respondToMatch`, the referrer accept/decline actions, `MatchActions` and `generateMatches` were deleted. The seed no longer pre-creates pending matches; seeded people meet through the deck. Legacy `pending` or `declined` rows need no UI: they stay hidden (match lists show accepted matches only) until the pair likes each other, and then `record_swipe` upserts the existing row to accepted. The `decisions` table is no longer written.
+
+**Referrers can now read visible candidates (migration 0007).** Before, a referrer could only read a candidate's `profiles` and `candidate_profiles` rows after a match existed, because in the old flow the candidate always went first. A referrer deck read with the user's session came back empty. 0007 mirrors the candidate-side policy: signed-in referrers can read candidates whose `profile_visible` isn't false. Email and phone stay hidden by the 0006 column grants. One trade-off: the RLS is row-level, so a referrer can also read a visible candidate's `portfolio_url`/`portfolio_path` columns. The portfolio *file* in Storage is still readable only by matched referrers.
+
+**Column lists live in one place.** `src/lib/discovery/columns.ts` holds the column lists the deck reads. `tests/db/50_deck_queries.sql` runs those exact lists as a candidate and as a referrer to prove the grants and policies allow them, and `columns.test.ts` fails if the SQL file and the constants differ. A `select("*")` or a stray `email` would otherwise only fail at runtime.
 
 ## Project layout
 
 - `src/app` — routes. Signed-out `/` is the landing page. Signed-in people go to `/candidate` or `/referrer`.
-- `src/lib/matching` — score, match creation, and accept/decline.
+- `src/lib/discovery` — deck building (`deck.ts`), the column lists it reads, and the `getDeck`/`swipe` server actions.
+- `src/lib/matching` — the scorer and the status rule mirrored from SQL.
 - `src/lib/supabase` — browser, server, and service-role clients.
 - `supabase/migrations` — schema. `0001_vouch_mvp.sql` is an empty placeholder so it no longer fights `0001_init.sql`. New product tables and policies are in `0005_jobs_chat_visibility.sql`.
 
@@ -111,9 +122,9 @@ Referrers can read a matched candidate’s name, candidate profile, and portfoli
    npm run dev
    ```
 
-5. Open `/signup`, create a candidate and a referrer (two browsers or a private window), finish onboarding, post a job as the referrer, then request an intro as the candidate.
+5. Open `/signup`, create a candidate and a referrer (two browsers or a private window), finish onboarding, post a job as the referrer, then like each other from `/candidate/discover` and `/referrer/dashboard`.
 
-`npm test` covers the scorer and the match-status rules. `npm run lint`, `npm run typecheck`, and `npm run build` are the same checks as CI.
+`npm test` runs every `src/**/*.test.ts`: the scorer, the match-status rule, the deck builder and the column-list drift check. `npm run lint`, `npm run typecheck`, and `npm run build` are the same checks as CI.
 
 ### Environment variables
 
@@ -122,7 +133,7 @@ Referrers can read a matched candidate’s name, candidate profile, and portfoli
 | `NEXT_PUBLIC_SUPABASE_URL` | Browser and server | API URL, `https://<project-ref>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Browser and server | Public anon key |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Server only, optional | Runtime fallback if the public variables were not present at build time |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server only | Creates matches and demo users. Never expose it as `NEXT_PUBLIC_` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server only | Records swipes and matches (`record_swipe`), and creates demo users. Never expose it as `NEXT_PUBLIC_` |
 | `SEED_SECRET` | Server only | Required header `x-seed-secret` for `POST /api/seed` |
 | `DEMO_USER_PASSWORD` | Server only | Password for demo accounts. At least 8 characters. Not stored in git |
 | `DEV_ADMIN_EMAILS` | Server only | Comma-separated emails allowed to open `/admin/seed` while signed in |
@@ -149,15 +160,16 @@ The route does not return the project URL, key material, whether the service-rol
 3. The variables were present for the build that is currently deployed. If they were added later, redeploy.
 4. The Supabase project is not paused.
 5. From a network that should reach Supabase, `curl -I https://<ref>.supabase.co/auth/v1/health` returns a response. Compare that with the host’s function logs (`[health] unreachable` plus the driver message: DNS, TLS, or connection refused).
-6. Apply `supabase/migrations`, including `0005_jobs_chat_visibility.sql`, on that project. Until `jobs`, match response columns, chat, and the new policies exist, discover, intros, names, portfolios, and chat will fail even if health is ok.
-7. Set `SUPABASE_SERVICE_ROLE_KEY` on the server. Without it, health can still be ok, but requesting an intro returns an error because match rows are inserted with the service role so a browser cannot forge the score.
+6. Apply every file in `supabase/migrations` through `0007_referrer_deck_visibility.sql` on that project. Until the swipes table, `record_swipe`, the column grants and the deck policies exist, discover, names, portfolios, and chat will fail even if health is ok.
+7. Set `SUPABASE_SERVICE_ROLE_KEY` on the server. Without it, health can still be ok, but swiping returns an error because `record_swipe` runs with the service role so a browser cannot forge the score.
 8. Set `SEED_SECRET` before using `POST /api/seed`, and `DEMO_USER_PASSWORD` before seeding. The route no longer trusts an `x-admin-email` header.
 
 ## Known gaps
 
 - `record_swipe` needs the candidate's `candidate_profiles` row and the referrer's `referrer_profiles` row to exist (foreign keys from `matches`). Onboarding creates both, so the deck should only show people who finished onboarding.
 - The DB tests run against a local shim, not real Supabase. Run `supabase db push` against a dev project before trusting the policies in production.
-- The score uses skills, domains, seniority, impact, and intent role. The job posting is stored on the match and is not a separate score input.
+- The score uses skills, domains, seniority, impact, and intent role. Jobs are shown on referrer cards but are not a score input.
+- The deck excludes swiped ids by putting them in the request URL. Past roughly a thousand swipes per user that URL gets too long, and the filter should move into SQL.
 - A candidate has one match per referrer, not one per job.
 - Chat realtime depends on the migration adding `chat_messages` to `supabase_realtime`. If that publication is missing, messages still save and show on reload.
 - This workspace was not pointed at the live Supabase project, and the live site was not modified.
