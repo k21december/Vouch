@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { updateReferrerProfile } from "./actions";
 import GlassCard from "@/components/ui/GlassCard";
+import ProfileSuggestions from "@/components/common/ProfileSuggestions";
 import TagInput from "@/components/ui/TagInput";
 import { Building2, Briefcase, User, Sparkles, Globe } from "lucide-react";
 
@@ -246,6 +247,8 @@ export default function ReferrerProfileForm({ initial }: Props) {
             </div>
 
             {/* Submit */}
+            <ProfileSuggestions />
+
             <div className="flex items-center justify-end gap-3 mt-8">
                 <button
                     type="submit"

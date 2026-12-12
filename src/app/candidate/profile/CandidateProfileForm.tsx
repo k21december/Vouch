@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { updateCandidateProfile, uploadPortfolio } from "./actions";
 import GlassCard from "@/components/ui/GlassCard";
+import ProfileSuggestions from "@/components/common/ProfileSuggestions";
 import TagInput from "@/components/ui/TagInput";
 import { User, Target, Wrench, Globe, FileText, Upload, CheckCircle2, Circle } from "lucide-react";
 
@@ -437,6 +438,8 @@ export default function CandidateProfileForm({ initial }: Props) {
                     </GlassCard>
                 </div>
             </div>
+
+            <ProfileSuggestions />
 
             {/* Submit */}
             <div className="flex items-center justify-end gap-3 mt-8">
