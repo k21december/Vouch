@@ -2,56 +2,47 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Flame, MessageCircle, User } from "lucide-react";
 import { useRole } from "@/lib/auth/useRole";
 
 export default function BottomNav() {
   const pathname = usePathname();
   const { role } = useRole();
 
-  const items = role === "referrer"
-    ? [
-      { href: "/referrer", label: "Home", exact: true },
-      { href: "/referrer/dashboard", label: "Dashboard", exact: false },
-      { href: "/referrer/post-job", label: "Post", exact: false },
-      { href: "/settings", label: "Settings", exact: true },
-    ]
-    : [
-      { href: "/candidate", label: "Home", exact: true },
-      { href: "/candidate/discover", label: "Discover", exact: false },
-      { href: "/candidate/matches", label: "Matches", exact: false },
-      { href: "/candidate/profile", label: "Profile", exact: false },
-    ];
+  // Inside a chat the message input is pinned to the bottom instead.
+  if (pathname.startsWith("/matches/")) return null;
+
+  const base = role === "referrer" ? "/referrer" : "/candidate";
+  const items = [
+    { href: `${base}/discover`, label: "Discover", Icon: Flame },
+    { href: role === "referrer" ? "/referrer/dashboard" : "/candidate/matches", label: "Matches", Icon: MessageCircle },
+    { href: `${base}/profile`, label: "Profile", Icon: User },
+  ];
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-black/5 pb-safe"
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-black/5 pb-[env(safe-area-inset-bottom)]"
       style={{ background: "#ffffff", backdropFilter: "blur(12px)" }}
     >
-      <div className="mx-auto flex w-full max-w-md justify-between px-6 py-4">
-        {items.map((i) => {
-          const active = i.exact
-            ? pathname === i.href
-            : pathname === i.href || pathname.startsWith(i.href + "/");
+      <ul className="mx-auto flex w-full max-w-md justify-around px-4 py-2">
+        {items.map(({ href, label, Icon }) => {
+          const active = pathname === href || pathname.startsWith(href + "/");
           return (
-            <Link
-              key={i.href}
-              href={i.href}
-              className={`flex flex-col items-center gap-1 transition-opacity ${active ? "opacity-100" : "opacity-40 hover:opacity-70"
-                }`}
-            >
-              <span
-                className="text-[10px] font-bold uppercase tracking-widest"
-                style={{
-                  color: active ? "rgb(var(--accent))" : "rgba(0,0,0,0.4)",
-                  opacity: active ? 1 : undefined
-                }}
+            <li key={href}>
+              <Link
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className="flex min-w-16 flex-col items-center gap-1 rounded-xl px-3 py-1.5 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--accent))]"
+                style={{ color: active ? "rgb(var(--accent))" : "rgba(0,0,0,0.45)" }}
               >
-                {i.label}
-              </span>
-            </Link>
+                <Icon aria-hidden size={22} strokeWidth={active ? 2.5 : 2} />
+                <span className="text-[10px] font-bold uppercase tracking-widest">{label}</span>
+              </Link>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </nav>
   );
 }

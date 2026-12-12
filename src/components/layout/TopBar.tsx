@@ -106,7 +106,8 @@ export default function TopBar() {
             {role === "referrer" ? (
               <>
                 <NavLink href="/referrer" label="Home" exact />
-                <NavLink href="/referrer/dashboard" label="Dashboard" />
+                <NavLink href="/referrer/discover" label="Discover" />
+                <NavLink href="/referrer/dashboard" label="Matches" />
               </>
             ) : (
               <>
@@ -122,6 +123,10 @@ export default function TopBar() {
         <div className="flex items-center gap-1">
           {role === "candidate" && (
             <UtilityLink href="/candidate/profile">Profile</UtilityLink>
+          )}
+
+          {role === "referrer" && (
+            <UtilityLink href="/referrer/profile">Profile</UtilityLink>
           )}
 
           {role === "referrer" && (
