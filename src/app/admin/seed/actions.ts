@@ -26,15 +26,13 @@ export async function runSeed() {
         await logEvent(user.id, "seed_ran", {
             referrersCreated: result.referrersCreated,
             candidatesCreated: result.candidatesCreated,
-            matchesInserted: result.matchResult.matchesInserted,
         });
 
         return {
             success: true,
             referrersCreated: result.referrersCreated,
             candidatesCreated: result.candidatesCreated,
-            matchesInserted: result.matchResult.matchesInserted,
-            errors: [...result.errors, ...result.matchResult.errors],
+            errors: result.errors,
         };
     } catch (e) {
         return { error: e instanceof Error ? e.message : "Unknown error" };

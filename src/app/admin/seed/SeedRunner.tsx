@@ -10,7 +10,6 @@ export default function SeedRunner() {
         error?: string;
         referrersCreated?: number;
         candidatesCreated?: number;
-        matchesInserted?: number;
         errors?: string[];
     } | null>(null);
 
@@ -57,7 +56,6 @@ export default function SeedRunner() {
                             <ul style={{ color: "rgba(255,255,255,0.7)", fontSize: 14, margin: 0, paddingLeft: 20 }}>
                                 <li>Referrers created: {result.referrersCreated}</li>
                                 <li>Candidates created: {result.candidatesCreated}</li>
-                                <li>Matches inserted: {result.matchesInserted}</li>
                             </ul>
                             {(result.errors?.length ?? 0) > 0 && (
                                 <div style={{ marginTop: 12, fontSize: 12, color: "#f59e0b" }}>

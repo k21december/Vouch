@@ -2,7 +2,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { displayName } from "@/lib/profile/displayName";
-import { MatchActions } from "@/components/matches/MatchActions";
 
 export default async function CandidateMatchesPage() {
     const supabase = await createServerSupabase();
@@ -27,8 +26,6 @@ export default async function CandidateMatchesPage() {
             id,
             score,
             status,
-            candidate_response,
-            referrer_response,
             referrer_profiles (
                 company,
                 job_title
@@ -44,13 +41,15 @@ export default async function CandidateMatchesPage() {
             )
         `)
         .eq("candidate_id", user.id)
+        // Legacy pending rows from the old request flow stay hidden until a mutual like upgrades them.
+        .eq("status", "accepted")
         .order("created_at", { ascending: false });
 
     return (
         <div className="mx-auto max-w-2xl">
             <h1 className="text-3xl font-bold text-white">Matches</h1>
             <p className="mt-2 mb-8 text-sm text-white/50">
-                Accept a pending intro or open the chat once both of you have accepted.
+                People you liked who liked you back. Open a chat to talk about a referral.
             </p>
 
             {error && (
@@ -95,13 +94,12 @@ export default async function CandidateMatchesPage() {
                                 </p>
                             </div>
                             <div className="mt-4">
-                                <MatchActions
-                                    matchId={match.id}
-                                    yourResponse={match.candidate_response}
-                                    theirResponse={match.referrer_response}
-                                    status={match.status}
-                                    requireReason={false}
-                                />
+                                <Link
+                                    href={`/matches/${match.id}`}
+                                    className="inline-flex rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black"
+                                >
+                                    Open chat
+                                </Link>
                             </div>
                         </article>
                     );

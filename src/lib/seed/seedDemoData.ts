@@ -1,7 +1,6 @@
 import "server-only";
 
 import { getAdminClient } from "@/lib/supabase/admin";
-import { generateMatches } from "@/lib/matching/generateMatches";
 
 const SKILLS = ["React", "Node", "Python", "SQL", "Finance", "ML", "Security", "Product", "Systems", "Data"];
 const DOMAINS = ["Fintech", "Healthtech", "AI", "SaaS", "Defense", "Consumer"];
@@ -74,7 +73,6 @@ function deterministicEmail(prefix: string, index: number): string {
 export async function seedDemoData(): Promise<{
     referrersCreated: number;
     candidatesCreated: number;
-    matchResult: { matchesInserted: number; errors: string[] };
     errors: string[];
 }> {
     const errors: string[] = [];
@@ -83,7 +81,6 @@ export async function seedDemoData(): Promise<{
         return {
             referrersCreated: 0,
             candidatesCreated: 0,
-            matchResult: { matchesInserted: 0, errors: [] },
             errors: ["Set DEMO_USER_PASSWORD to a password of at least 8 characters before seeding."],
         };
     }
@@ -98,7 +95,6 @@ export async function seedDemoData(): Promise<{
         return {
             referrersCreated: 0,
             candidatesCreated: 0,
-            matchResult: { matchesInserted: 0, errors: [] },
             errors: ["Seed data already exists. Skipping (idempotent)."],
         };
     }
@@ -263,12 +259,10 @@ export async function seedDemoData(): Promise<{
         });
     }
 
-    const matchResult = await generateMatches();
-
+    // No matches are pre-created: seeded people meet through the swipe deck.
     return {
         referrersCreated: referrerIds.length,
         candidatesCreated: candidateIds.length,
-        matchResult,
         errors,
     };
 }

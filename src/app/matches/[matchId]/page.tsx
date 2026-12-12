@@ -2,7 +2,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { displayName } from "@/lib/profile/displayName";
-import { MatchActions } from "@/components/matches/MatchActions";
 import ChatRoom from "./ChatRoom";
 
 export default async function MatchChatPage({
@@ -19,7 +18,7 @@ export default async function MatchChatPage({
 
     const { data: match } = await supabase
         .from("matches")
-        .select("id, status, candidate_id, referrer_id, candidate_response, referrer_response, score")
+        .select("id, status, candidate_id, referrer_id, score")
         .eq("id", matchId)
         .maybeSingle();
 
@@ -68,16 +67,9 @@ export default async function MatchChatPage({
                 />
             ) : (
                 <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-                    <p className="mb-4 text-sm text-white/60">
-                        Chat opens when both of you accept.
+                    <p className="text-sm text-white/60">
+                        Chat opens when you both like each other in Discover.
                     </p>
-                    <MatchActions
-                        matchId={match.id}
-                        yourResponse={isCandidate ? match.candidate_response : match.referrer_response}
-                        theirResponse={isCandidate ? match.referrer_response : match.candidate_response}
-                        status={match.status}
-                        requireReason={isReferrer}
-                    />
                 </div>
             )}
         </div>
