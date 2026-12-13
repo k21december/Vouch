@@ -6,3 +6,7 @@ alter table public.chat_messages drop constraint if exists chat_messages_content
 alter table public.chat_messages
   add constraint chat_messages_content_length
   check (char_length(content) between 1 and 2000 and btrim(content) <> '');
+
+-- Messages are immutable. Supabase's default "grant all" left update/delete
+-- in place, so only the absence of a policy blocked them; remove the grants too.
+revoke update, delete on table public.chat_messages from anon, authenticated;

@@ -8,7 +8,7 @@ drop table if exists public.decisions;
 -- Per-side responses + the trigger that derived status from them. record_swipe
 -- now writes status directly; status stays because chat and match lists key on it.
 drop policy if exists "Participants update own response" on public.matches;
-revoke update on table public.matches from authenticated;
+revoke insert, update, delete on table public.matches from anon, authenticated;
 drop trigger if exists matches_guard_write on public.matches;
 drop function if exists public.guard_match_write();
 drop function if exists public.derive_match_status(text, text);

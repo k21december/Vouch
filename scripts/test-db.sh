@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Throwaway Postgres 17 cluster: shim -> migrations -> tests/db/[1-9]*.sql.
+# Throwaway Postgres 17 cluster: shim -> migrations -> helpers -> tests/db/[1-9]*.
 # Exits non-zero on the first failing statement. Leaves nothing behind.
+#   test-db.sh                 run every DB test
+#   test-db.sh --then CMD...   shim + migrations only, then run CMD with $PSQL set
+#                              (used by scripts/check-rls-coverage.sh)
 set -euo pipefail
 export LC_ALL=C  # deterministic filename order for the globs below
 shopt -s nullglob
@@ -52,6 +55,13 @@ run() {
 
 run "$ROOT/tests/db/00_supabase_shim.sql"
 for f in "$ROOT"/supabase/migrations/*.sql; do run "$f"; done
+if [[ "${1:-}" == "--then" ]]; then
+  shift
+  "$@"
+  exit
+fi
+# Test helpers that need the schema (tests/db/01-09_*.sql).
+for f in "$ROOT"/tests/db/0[1-9]_*.sql; do run "$f"; done
 # .sql tests run in one transaction each; .sh tests drive several sessions.
 for f in "$ROOT"/tests/db/[1-9]*.{sql,sh}; do run "$f"; done
 
