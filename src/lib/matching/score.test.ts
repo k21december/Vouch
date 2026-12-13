@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { computeScore } from "./score.ts";
-import { deriveMatchStatus } from "./matchStatus.ts";
 import type { Database } from "../supabase/database.types.ts";
 
 type Candidate = Database["public"]["Tables"]["candidate_profiles"]["Row"];
@@ -88,20 +87,5 @@ describe("computeScore", () => {
                 assert.ok(value >= 0 && value <= 1);
             }
         }
-    });
-});
-
-describe("deriveMatchStatus", () => {
-    it("accepts only when both sides accept", () => {
-        assert.equal(deriveMatchStatus("accepted", "accepted"), "accepted");
-        assert.equal(deriveMatchStatus("accepted", "pending"), "pending");
-        assert.equal(deriveMatchStatus("pending", "accepted"), "pending");
-        assert.equal(deriveMatchStatus("pending", "pending"), "pending");
-    });
-
-    it("declines when either side declines", () => {
-        assert.equal(deriveMatchStatus("declined", "accepted"), "declined");
-        assert.equal(deriveMatchStatus("accepted", "declined"), "declined");
-        assert.equal(deriveMatchStatus("declined", "pending"), "declined");
     });
 });

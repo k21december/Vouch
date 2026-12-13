@@ -13,9 +13,9 @@ insert into public.candidate_profiles (user_id) values
   ('cccccccc-0000-0000-0000-000000000001'), ('cccccccc-0000-0000-0000-000000000009');
 insert into public.referrer_profiles (user_id) values
   ('eeeeeeee-0000-0000-0000-000000000001'), ('eeeeeeee-0000-0000-0000-000000000002');
-insert into public.matches (id, candidate_id, referrer_id, score, candidate_response, referrer_response) values
-  ('00000000-0000-0000-0000-0000000000e1', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000001', 80, 'accepted', 'accepted'),
-  ('00000000-0000-0000-0000-0000000000e2', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000002', 80, 'accepted', 'pending');
+insert into public.matches (id, candidate_id, referrer_id, score, status) values
+  ('00000000-0000-0000-0000-0000000000e1', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000001', 80, 'accepted'),
+  ('00000000-0000-0000-0000-0000000000e2', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000002', 80, 'pending');
 
 set local role authenticated;
 

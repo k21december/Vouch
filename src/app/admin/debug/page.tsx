@@ -33,11 +33,6 @@ export default async function AdminDebugPage() {
         .select("*", { count: "exact", head: true })
         .or(`candidate_id.eq.${user.id},referrer_id.eq.${user.id}`);
 
-    const { count: decisionCount } = await supabase
-        .from("decisions")
-        .select("*", { count: "exact", head: true })
-        .or(`candidate_id.eq.${user.id},referrer_id.eq.${user.id}`);
-
     const { count: eventCount } = await supabase
         .from("events")
         .select("*", { count: "exact", head: true })
@@ -96,12 +91,6 @@ export default async function AdminDebugPage() {
                             <div style={labelStyle}>Matches</div>
                             <div style={{ ...valueStyle, fontSize: 24, fontWeight: 700, color: (matchCount ?? 0) > 0 ? "#22c55e" : "#f87171" }}>
                                 {matchCount ?? 0}
-                            </div>
-                        </div>
-                        <div>
-                            <div style={labelStyle}>Decisions</div>
-                            <div style={{ ...valueStyle, fontSize: 24, fontWeight: 700, color: "rgba(255,255,255,0.6)" }}>
-                                {decisionCount ?? 0}
                             </div>
                         </div>
                         <div>

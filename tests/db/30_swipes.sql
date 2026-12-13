@@ -16,10 +16,10 @@ insert into public.referrer_profiles (user_id) values
   ('eeeeeeee-0000-0000-0000-000000000001'), ('eeeeeeee-0000-0000-0000-000000000002'),
   ('eeeeeeee-0000-0000-0000-000000000003');
 
--- Legacy rows from the old request/accept flow (status derived by the trigger).
-insert into public.matches (id, candidate_id, referrer_id, score, candidate_response, referrer_response) values
-  ('00000000-0000-0000-0000-00000000aaa1', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000002', 10, 'pending', 'pending'),
-  ('00000000-0000-0000-0000-00000000aaa2', 'cccccccc-0000-0000-0000-000000000002', 'eeeeeeee-0000-0000-0000-000000000001', 10, 'accepted', 'declined');
+-- Legacy rows from the old request/accept flow.
+insert into public.matches (id, candidate_id, referrer_id, score, status) values
+  ('00000000-0000-0000-0000-00000000aaa1', 'cccccccc-0000-0000-0000-000000000001', 'eeeeeeee-0000-0000-0000-000000000002', 10, 'pending'),
+  ('00000000-0000-0000-0000-00000000aaa2', 'cccccccc-0000-0000-0000-000000000002', 'eeeeeeee-0000-0000-0000-000000000001', 10, 'declined');
 
 -- Signed-in users can't write swipes or call record_swipe.
 set local role authenticated;
