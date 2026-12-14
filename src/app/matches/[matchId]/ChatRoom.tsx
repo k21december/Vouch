@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Send, Sparkles } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getReplySuggestions } from "@/lib/ai/actions";
-import { MAX_MESSAGE_LENGTH } from "@/lib/validation/chat";
+import { SendMessageSchema } from "@/lib/validation/chat";
 import { sendMessage } from "./actions";
 
 export interface ChatMessage {
@@ -100,8 +100,15 @@ export default function ChatRoom({
     }, [matchId]);
 
     async function send() {
-        const content = draft.trim();
-        if (!content || sending) return;
+        if (sending) return;
+        // Same zod rule the server action runs, so an empty or too-long message
+        // gets a visible reason instead of a silently disabled button.
+        const check = SendMessageSchema.shape.body.safeParse(draft);
+        if (!check.success) {
+            setError(check.error.issues[0].message);
+            return;
+        }
+        const content = check.data;
         setSending(true);
         setError(null);
         const result = await sendMessage(matchId, content).catch(() => ({ ok: false as const, error: "Network error" }));
@@ -197,14 +204,13 @@ export default function ChatRoom({
                             value={draft}
                             onChange={(event) => setDraft(event.target.value)}
                             onKeyDown={onKeyDown}
-                            maxLength={MAX_MESSAGE_LENGTH}
                             placeholder="Write a message"
                             className="max-h-32 min-h-11 flex-1 resize-none rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-2.5 text-base text-white outline-none focus-visible:border-white/40"
                         />
                         <button
                             type="submit"
                             aria-label="Send"
-                            disabled={sending || draft.trim().length === 0}
+                            disabled={sending}
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                         >
                             <Send aria-hidden size={18} />

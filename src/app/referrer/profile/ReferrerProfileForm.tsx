@@ -95,11 +95,11 @@ export default function ReferrerProfileForm({ initial }: Props) {
                     >
                         <div className="space-y-5">
                             <div className="space-y-1.5">
-                                <label className="text-white/50 text-xs font-medium flex items-center gap-1.5">
+                                <label htmlFor="referrer-company" className="text-white/50 text-xs font-medium flex items-center gap-1.5">
                                     <Building2 size={12} className="text-white/30" />
                                     Company <span className="text-red-400/60">*</span>
                                 </label>
-                                <input
+                                <input id="referrer-company"
                                     value={company}
                                     onChange={(e) => setCompany(e.target.value)}
                                     required
@@ -110,11 +110,11 @@ export default function ReferrerProfileForm({ initial }: Props) {
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="space-y-1.5">
-                                    <label className="text-white/50 text-xs font-medium flex items-center gap-1.5">
+                                    <label htmlFor="referrer-title" className="text-white/50 text-xs font-medium flex items-center gap-1.5">
                                         <Briefcase size={12} className="text-white/30" />
                                         Job Title <span className="text-red-400/60">*</span>
                                     </label>
-                                    <input
+                                    <input id="referrer-title"
                                         value={jobTitle}
                                         onChange={(e) => setJobTitle(e.target.value)}
                                         required
@@ -124,11 +124,11 @@ export default function ReferrerProfileForm({ initial }: Props) {
                                 </div>
 
                                 <div className="space-y-1.5">
-                                    <label className="text-white/50 text-xs font-medium flex items-center gap-1.5">
+                                    <label htmlFor="referrer-seniority" className="text-white/50 text-xs font-medium flex items-center gap-1.5">
                                         <User size={12} className="text-white/30" />
                                         Seniority
                                     </label>
-                                    <select
+                                    <select id="referrer-seniority"
                                         value={seniority}
                                         onChange={(e) => setSeniority(e.target.value)}
                                         className={inputClasses}

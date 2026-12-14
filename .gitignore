@@ -45,3 +45,8 @@ _graveyard/
 # local pipeline + tooling
 .build/
 .tools/
+
+# playwright
+/test-results/
+/playwright-report/
+/blob-report/

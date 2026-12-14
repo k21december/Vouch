@@ -145,10 +145,10 @@ export default function OnboardingForm({
 
                 {/* Full Name */}
                 <div className="space-y-1.5">
-                    <label className="text-white/50 text-xs font-medium block">
+                    <label htmlFor="onboarding-name" className="text-white/50 text-xs font-medium block">
                         Full name <span className="text-red-400/60">*</span>
                     </label>
-                    <input
+                    <input id="onboarding-name"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         required
@@ -171,10 +171,10 @@ export default function OnboardingForm({
                 {/* Portfolio + Phone row */}
                 <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
-                        <label className="text-white/50 text-xs font-medium block">
+                        <label htmlFor="onboarding-portfolio" className="text-white/50 text-xs font-medium block">
                             Portfolio URL
                         </label>
-                        <input
+                        <input id="onboarding-portfolio"
                             value={portfolio}
                             onChange={(e) => setPortfolio(e.target.value)}
                             type="url"
@@ -183,10 +183,10 @@ export default function OnboardingForm({
                         />
                     </div>
                     <div className="space-y-1.5">
-                        <label className="text-white/50 text-xs font-medium block">
+                        <label htmlFor="onboarding-phone" className="text-white/50 text-xs font-medium block">
                             Phone
                         </label>
-                        <input
+                        <input id="onboarding-phone"
                             value={phone}
                             onChange={(e) => setPhone(e.target.value)}
                             type="tel"
