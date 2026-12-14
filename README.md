@@ -182,6 +182,64 @@ Decisions:
 
 What the 12 tests cover: GoTrue signup → Mailpit → `/auth/confirm` sets `sb-…-auth-token` and redirects to `/onboarding` (and the link is single-use); the `/signup` form path; unconfirmed login message; short password refused; wrong password; safe/unsafe `next`; forgot → Mailpit → recovery link → mismatch refused → new password works and the old one doesn't; identical forgot-password response for an unknown email; `/reset-password` needs a session; logout is POST only, refuses a cross-site Origin and clears the cookie; anon can't read `profiles.email` through the gateway (401, `42501`); the seed run twice leaves row counts unchanged.
 
+## End-to-end tests (phase 3, Playwright)
+
+### What is tested
+
+Each journey is one file in `e2e/`. "Local" = passes in `scripts/check-e2e.sh` on the dev machine. "CI" = included in the `e2e` job of `.github/workflows/ci.yml`; the workflow passes actionlint but has **never run on GitHub** (the repo has no remote). "Live" = against a deployed app and hosted Supabase project: nothing has run there yet.
+
+| Journey | Spec | Local | CI | Live |
+|---|---|---|---|---|
+| Candidate signup → confirm link from Mailpit → onboarding → deck shows a seeded referrer | `e2e/candidate-signup.spec.ts` | yes | yes (not yet run) | not run |
+| Referrer signup → onboarding → profile edit: 101-char company shows the zod error, valid input survives a reload | `e2e/referrer-profile.spec.ts` | yes | yes (not yet run) | not run |
+| Mutual match in two browser contexts: A likes B, B likes A → match drawer on B with both names and the template explanation; match in both lists; neither deck offers the other again | `e2e/match.spec.ts` | yes | yes (not yet run) | not run |
+| Chat: A's message shows for A; B sees it after reload; empty and 2001-char messages show an error and are not stored | `e2e/chat.spec.ts` | yes | yes (not yet run) | not run |
+| Chat without reload (Realtime), tagged `@live` | `e2e/chat.spec.ts` | skipped | skipped | needs Realtime: `E2E_LIVE=1` un-skips it, but the config still points at the local stack, so pointing it at a deployment is phase 5 work |
+| Password reset: `/forgot-password` → Mailpit → `/reset-password` → old password refused, new one signs in; unknown email gets byte-identical text | `e2e/password-reset.spec.ts` | yes | yes (not yet run) | not run |
+| Privacy: every response body A's browser receives on deck, matches and chat is recorded; B's (matched) and C's (in deck) email and phone never appear, while their names do | `e2e/privacy.spec.ts` | yes | yes (not yet run) | not run |
+| Auth gates: logged out → `/login?next=…`; a candidate opening four `/referrer/*` pages ends up under `/candidate`; POST logout from settings ends the session | `e2e/auth-gates.spec.ts` | yes | yes (not yet run) | not run |
+| Layout at 390x844: landing, login, signup, forgot, onboarding, and discover/matches/chat/profile/settings for each role. Full-page screenshot, no horizontal scroll, no `<img>` with `naturalWidth` 0 | `e2e/layout.spec.ts` | yes | yes (not yet run) | not run |
+
+Every journey runs in two Playwright projects: `mobile` (390x844, `isMobile`, `hasTouch`) and `desktop` (1280x800). The layout spec forces 390x844 in both, so `desktop` checks a narrow desktop window. Last local run of the gate: 40 passed (8 journeys + 2 more layout tests, x2 projects, x2 repeats), 0 flaky.
+
+### Running it locally
+
+```bash
+bash scripts/check-e2e.sh               # the gate: check-auth, actionlint, all journeys twice on both projects, screenshot list
+bash scripts/check-e2e.sh --self-test   # proves the gate fails on a failing spec, an overflowing page, a broken image, a missing screenshot
+
+npx playwright test                     # just the journeys; builds and starts the app itself
+npx playwright test e2e/chat.spec.ts --project=mobile --headed
+npx playwright show-report              # after a failure: trace and screenshot are attached
+bash scripts/local-stack.sh down        # the stack keeps running after a plain `npx playwright test`
+```
+
+Screenshots land in `test-results/screens/<project>-<page>.png`. Needs Postgres 17 binaries (README "Database tests") and Playwright's Chromium: `@playwright/test` is pinned to 1.65.2 because that version uses the chromium-1255 build already in `~/.cache/ms-playwright`; on a fresh machine run `npx playwright install chromium`. The gate uses `actionlint` 1.7.12 and `shellcheck` 0.12.0 from `~/tools` (official static release binaries; sha256 `8aca8db9…a3d8` checked against actionlint's published checksums, shellcheck `28827970…c754` recorded on download since it publishes none). actionlint runs shellcheck on every `run:` block when it is on the PATH.
+
+### How a run is put together
+
+1. Playwright starts `webServer` first: `scripts/e2e-server.sh` runs `local-stack.sh up`, loads `.env.e2e`, **unsets `ANTHROPIC_API_KEY`**, runs `next build` and `next start -p 3100`. A production build because that is what ships, and dev mode compiles each route on first visit, which makes timing-based failures likely.
+2. `e2e/global-setup.ts` truncates every `public` table and `auth.users` (cascading to sessions and identities) with `psql`, empties Mailpit, and calls the app's own `POST /api/seed` with `SEED_SECRET` (30 demo referrers and candidates).
+3. Specs run 4 workers locally, 2 in CI; files run in parallel.
+
+Decisions:
+
+- **Two browser contexts per two-person journey.** A context is a separate cookie jar, so A and B are two signed-in people like two phones. Doing both swipes in one context would need a logout between them and could not catch a bug where one session's state leaks into the other.
+- **Setup through the API, the journey through the UI.** Users other than the signup journeys are made with GoTrue's admin API (`email_confirm: true`) and their profile rows are inserted with the service role; the chat, privacy and layout tests get their match from `record_swipe`, the same function the app calls. The signup UI is already tested by its own journeys, so repeating it in every test would only add minutes and failure points unrelated to the test. Only what the test is about goes through the browser.
+- **Fixed emails, but one per test instance.** `<tag>.<project>.r<repeat>@example.com`: deterministic, so a failure names the same user every run, and parallel projects or `--repeat-each` never collide. globalSetup wipes users first, so there is nothing to delete.
+- **A shared "topic" word puts a test's pair at the top of each other's deck.** The deck is sorted by score and other tests' users are in it too. `createUser` puts the same word in the candidate's skills, domains and intent role and in the referrer's preferences, which scores 1.0; an unrelated profile scores at most ~0.39. The match test can then click "Like Blake Referrer" without paging through cards.
+- **Retries 0 everywhere.** A retry that passes hides a flaky test; the gate runs everything twice instead, and both runs must pass.
+- **Realtime is tagged `@live` and skipped.** The local stack has no Realtime server, so "B sees it without reloading" can only pass against a hosted project. The chat test asserts what the local stack can prove (B sees it after a reload).
+- **The privacy test records response bodies, not just API JSON.** Server components put data into the HTML and RSC payloads, and server actions answer in `text/x-component`, so all of them are captured. A positive control (B's and C's names do appear) shows the recording actually saw their data.
+- **Layout assertions live in `e2e/layout-checks.ts`.** They use `expect.soft` so one overflowing page doesn't hide the screenshots of the rest, and they need no stack, so the gate's self-test runs them against a bare HTML page.
+- **Generated output is not linted.** `eslint.config.mjs` ignores `playwright-report/`, `test-results/` and `.tools/`. Without that, the minified trace viewer in a previous run's report failed `npm run lint`, so the gate passed once and then failed every later run.
+- **Teardown.** `e2e-server.sh` writes its pid to `.tools/run/app.pid`; Playwright spawns it detached, so that pid is its process group, and `check-e2e.sh`'s `EXIT` trap kills the group and runs `local-stack.sh down`. The gate also refuses to start if something already serves :3100, because Playwright would reuse that server (`reuseExistingServer` is on outside CI) and test an old build.
+
+App bugs the specs found and fixed:
+
+- Onboarding and referrer profile `<label>`s were not linked to their inputs (`htmlFor`/`id`), so screen readers didn't announce them and `getByLabel` couldn't find them.
+- Chat: sending an empty message did nothing (disabled button, silent return), and a pasted message over 2000 characters was silently cut by `maxLength` and sent. The input now runs the same zod rule as `sendMessage` and shows its message ("Message can't be empty", "Message must be at most 2000 characters"); the server still checks.
+
 ## Stack
 
 - Next.js (App Router), React, TypeScript, Tailwind
@@ -309,7 +367,7 @@ Environment variables (server-only, never `NEXT_PUBLIC_`):
 
 ## Manual test (two browsers, 375px wide)
 
-No end-to-end browser test runs here, so this is the check before trusting a build. Use two browsers (or one normal and one private window), both with devtools device mode at 375px wide. Apply all migrations to a dev Supabase project and set `SUPABASE_SERVICE_ROLE_KEY`. Optionally set `ANTHROPIC_API_KEY` to see real AI text instead of templates.
+Playwright covers these steps against the local stack (see "End-to-end tests"), except live Realtime delivery, real AI text and portfolio upload. Run this checklist against a hosted project before trusting a deploy. Use two browsers (or one normal and one private window), both with devtools device mode at 375px wide. Apply all migrations to a dev Supabase project and set `SUPABASE_SERVICE_ROLE_KEY`. Optionally set `ANTHROPIC_API_KEY` to see real AI text instead of templates.
 
 1. **Signup.** Browser A: sign up at `/signup`. Browser B: sign up with another email. Confirm email if your project requires it.
 2. **Onboarding.** A picks candidate and fills skills and target role. B picks referrer and fills company, title, roles and skills. B posts a job.
@@ -348,7 +406,7 @@ The route does not return the project URL, key material, whether the service-rol
 
 - `record_swipe` needs the candidate's `candidate_profiles` row and the referrer's `referrer_profiles` row to exist (foreign keys from `matches`). Onboarding creates both, so the deck should only show people who finished onboarding.
 - `npm run test:db` runs against a shim of `auth`/`storage`. The local stack (`scripts/local-stack.sh`) applies the same migrations on top of GoTrue's real `auth` schema, and the integration suite exercises them through PostgREST, but neither is a hosted project. Run `supabase db push` against a dev project before trusting the policies in production.
-- Realtime and Storage don't run in the local stack, so live chat delivery and portfolio upload are only testable against a hosted project.
+- Realtime and Storage don't run in the local stack, so live chat delivery (the `@live` test) and portfolio upload are only testable against a hosted project.
 - Forgot-password returns identical responses for known and unknown emails, but the known case takes longer (GoTrue sends the mail before answering). Closing that timing gap needs the mail sent from a background job.
 - The score uses skills, domains, seniority, impact, and intent role. Jobs are shown on referrer cards but are not a score input.
 - Full feature-by-feature status and open gaps: [AUDIT.md](AUDIT.md).

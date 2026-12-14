@@ -23,6 +23,13 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test-anon-key-not-a-real-secret
       - run: bash scripts/check-migrations.sh && bash scripts/check-migrations.sh --self-test
       - run: bash scripts/check-backend.sh --self-test
+      # Same pinned actionlint as scripts/check-e2e.sh uses locally (~/tools).
+      - name: actionlint
+        run: |
+          curl -fsSL -o /tmp/actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tgz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tgz -C /tmp actionlint
+          /tmp/actionlint
 
   db:
     runs-on: ubuntu-24.04
@@ -72,3 +79,58 @@ jobs:
       - run: bash scripts/check-auth.sh --self-test
       - if: failure()
         run: tail -n 50 .tools/run/*.log || true
+
+  # Playwright journeys (e2e/) against the same local stack and a production build.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .tools/dl
+            .tools/postgrest-*
+            .tools/gotrue-*
+            .tools/mailpit-*
+          key: stack-${{ hashFiles('scripts/stack-versions.env') }}
+      - run: npm ci
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      # Browsers came from the cache; the system libraries they need did not.
+      - if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+      - run: bash scripts/local-stack.sh up
+      # webServer in playwright.config.ts builds and starts the app (CI=true: never reuses a server).
+      - run: npx playwright test --project=mobile --project=desktop
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+      - if: failure()
+        run: tail -n 50 .tools/run/*.log || true
+      - if: always()
+        run: bash scripts/local-stack.sh down
