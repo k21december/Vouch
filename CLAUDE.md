@@ -1,5 +1,5 @@
 # Goal
 
-Finish Vouch referral marketplace with Tinder-style mutual swipe discovery for candidates and referrers, server-side match scoring, live chat after mutual match, AI match explanations and profile/chat suggestions, RLS privacy (hide email/phone), and modern mobile-first design. Existing code is at /workspace/vouch-src/Vouch-cursor-finish-vouch-flow-dead (github.com/k21december/Vouch branch cursor/finish-vouch-flow-dead). Do not deploy or publish.
+Finish Vouch as a working full-stack app on its existing Next.js + Supabase code. 1) Audit what works end to end and list the gaps. 2) Complete the backend: Supabase schema and migrations, row-level security with tests, server actions or API routes for every feature, race-safe matching, realtime chat, input validation, seed data. 3) Auth flows (sign up, login, reset). 4) Playwright end-to-end tests of the main user journeys plus CI. 5) Deploy: ask me for Supabase and Vercel access through secret cards when you get here, then deploy and smoke-test the live URL. 6) README with architecture, what's tested, and no usage claims without data.
 
 Krishaan must be able to explain every design choice in an interview.

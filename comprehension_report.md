@@ -1,80 +1,49 @@
-# Comprehension review of PLAN.md (Stage 6)
+# Stage 6: Comprehension test of PLAN.md
 
-Reviewer: `egm-comprehension`, fresh context, given PLAN.md only. Split: FeatureRange 1..39, DetailedRange 40..101 (boundary at `## Phases`).
+Reviewer: `egm:egm-comprehension`, fresh context. It read PLAN.md only, with no Goldfish context.
+Split used: FeatureRange 1..43, DetailedRange 44..135 (`## Phases and engine choice`). PLAN.md has no standard implementation-plan header, so the split is inferred.
 
-## FeatureRange (lines 1-39)
+## What this proposes
 
-**What this proposes**
-The current "candidate requests an intro, referrer accepts" flow gets replaced by Tinder-style mutual swiping. Candidates and referrers each see a deck of up to 20 profiles of the other role. A server action records each swipe and calls a Postgres function, `record_swipe`. In one transaction, that function stores the swipe and creates an accepted match when the like is mutual. The match then opens the existing realtime chat. On top of that, the plan adds:
-- Column-level grants so email and phone are hidden from everyone except the owner.
-- A server-only AI module that calls the Anthropic API to explain matches, suggest profile edits and suggest replies. It falls back to a template when there is no API key and is capped at 30 calls per user per day.
-- A local test harness that runs the SQL and policies on a temporary Postgres 17 instance with a fake Supabase layer (the "shim").
+Vouch is a job-referral app where candidates and referrers swipe on each other. A mutual like creates a match, and matched pairs can chat. An earlier plan already built the swipe logic, privacy controls, an AI module, the swipe UI and chat. This plan finishes the project in five phases:
 
-**How the existing system works, per this document**
-It is a Next.js 16 and Supabase app. It already has role onboarding (candidate or referrer), profiles for both roles, jobs, and a tested TypeScript match scorer. The server creates matches using Supabase's admin (service-role) key. Chat runs over Supabase Realtime and only opens once `matches.status = 'accepted'`. The document never says what Vouch is for. I inferred "job referrals connecting candidates with referrers" from the role names.
+1. An audit, CLI-compatible migrations, zod validation and full RLS test coverage.
+2. A local Supabase stack that runs without Docker, plus the missing auth flows (email confirm, password reset, POST logout).
+3. Playwright journeys at phone size, and CI jobs for the DB and end-to-end tests.
+4. A production deploy to Supabase and Vercel, followed by a live smoke test.
+5. A README whose claims are checked against real test runs.
 
-## DetailedRange (lines 40-101)
+Each phase is assigned to an "engine" using a weighted rubric. Claude wins every phase.
 
-**What this proposes**
-The work has four phases, run in order:
-1. Import the code, add the swipe/match schema, PII privacy and the DB test harness.
-2. Build the server-side deck and swipe actions.
-3. Build the AI module.
-4. Build the mobile UI, match modal, and the chat and AI wiring.
+## How the existing system works, per this document
 
-Each phase goes to one of four "engines" (claude, codex, free, lovable), picked by a weighted score: 2 × fit + cost + can-run-unattended + can-be-tested-here. Claude wins phases 1, 2 and 4, and "free" wins phase 3. I checked every row of the arithmetic and it is correct.
+The app uses Next.js 16 server actions with zod validation. These talk to Supabase with the user's own JWT, so Postgres RLS and column grants control what each user can see. Swipes go through `record_swipe()`, which takes an advisory lock on the pair so a simultaneous mutual like produces exactly one match. Match explanations come from Anthropic, are cached on the match row, and have a daily cap. Chat messages reach the other user through Realtime `postgres_changes`, filtered by RLS.
 
-**How the existing system works, per this document**
-This range adds a few facts. Two existing migrations (`0000_create_profiles.sql` and `0001_init.sql`) both create `profiles`. Some existing code reads `profiles` with `.select("*")`. This machine has no Docker or Supabase CLI. Lovable is a cloud builder that produces Vite React and syncs to GitHub.
+Tests today are 40 unit tests, which CI runs, and a DB suite on a throwaway Postgres 17 with a Supabase shim, which CI does not run. Nothing has been deployed, there is no git remote, and Docker can't be used on this machine.
+
+Caveat from the reviewer: lines 15-42 don't separate current state from target state cleanly (finding 2).
 
 ## Findings
 
-**1. Major: the "free" engine is never identified (lines 42-47, 71-80, 100).**
-"claude", "codex" and "lovable" can be recognized as named tools. "free" is only described by its cost and rate limits. A reader can't tell what model or tool runs Phase 3, so they can't set it up or check the rubric scores given to it.
+Findings 4 and 5 were rechecked against the tables after the review, and both hold.
 
-**2. Major: how phases are handed to engines is never explained (lines 40-47, 100).**
-The doc never says that each phase is a task given to an AI coding agent, or who reviews and merges the result. Line 100 refers to "the prompt" being self-contained, but no prompts appear anywhere. The rubric shows up without any introduction of what an "engine" is.
+### Major
 
-**3. Major: no phase has a scope or done criteria (lines 49-91).**
-Each phase is a heading, a score table and a rationale. What each phase delivers has to be pieced together from three places:
-- The architecture table.
-- Obligations buried in Risks: Phase 1 must grep and fix every `select *` caller, Phase 2's tests must cover profile reads, and Phase 3 must add a no-PII prompt test.
-- Unexplained counts, such as "eight overlapping migrations" in Phase 1, which are never listed and never marked as new or existing.
+1. **Lines 39, 84: "the 8 journeys listed in the prompt."** That prompt isn't in the document, so a reader can't tell what phase 3 must cover or when it's finished. List the 8 journeys in the plan.
+2. **Lines 17-42: the architecture diagram and test table mix existing and planned parts without saying which is which.** Examples: `/auth/confirm` (line 11 says it doesn't exist yet), `sendMessage` (added in phase 1, line 56, yet line 30 says chat "goes through" it), "auth integration" and "Playwright" in the test table, and `test:db` proving the "realtime publication" that phase 1 only adds. Label the section as the target state, or mark each item.
+3. **Lines 46-52: "engine" is never defined.** The same goes for "free" (which tool or model?), "runs", "turn limits", "plan credit", and who decided Lovable is front-end only. The rubric also has no scale direction (that higher b means cheaper) and no anchors for what 1 or 5 means.
+4. **The "free" totals are 2 points low in every phase table.** Under Total = 2a+b+c+d they should be 14/14/16/13/16, but the tables say 12/12/14/11/14. Winners don't change. *Verified.*
+5. **Line 124: the tie-break claim doesn't follow from the tables.** Codex has a=4 in every phase, so b=5 makes it 22 everywhere. It would tie claude in all five phases, not just 3 and 5. The "lower cost" tie-break rule is also first introduced here. *Verified.*
+6. **Lines 40, 42, 98, 128: storage coverage contradicts itself.** Line 40 calls Realtime "the one piece" the local stack can't run. Line 42 and Risk 1 say Storage is missing too and that portfolio upload is tested in phase 4. Yet the phase 4 text (line 98) mentions only realtime chat.
+7. **Lines 98, 130: "secret cards" is undefined.** Phase 4 can't run unattended because of this step, and the plan doesn't say who is asked, how, or for which secrets (Supabase token, Vercel token, Anthropic key).
 
-The doc also doesn't say whether Phase 4's "AI wiring" must wait for Phase 3, which line 100 warns may stall.
+### Nit
 
-**4. Major: Vouch's purpose and the role of jobs are never stated (lines 1-3, 30).**
-The doc never says what the product does. The existing system has "jobs", but the new flow is profile-to-profile swiping. It doesn't say whether matches or scores still involve jobs, or whether jobs drop out of the matching flow.
-
-**5. Major: where `score` goes is unclear (lines 14, 28, 29).**
-`record_swipe` takes a `score`, and line 29 says the design keeps the client from forging it. But the `swipes` columns don't include a score, and the doc never says which `matches` column stores it or what reads it later. Someone implementing `record_swipe` can't tell where the value goes.
-
-**6. Nit: match status is described two ways (lines 15, 38).**
-Line 15 says "insert match (status accepted)". Line 38 says "both responses `accepted`", which suggests per-side response columns on `matches` that are never described. The doc also doesn't say what happens to existing pending or requested matches when the old flow is removed.
-
-**7. Nit: "(interview answer)" is unexplained (line 25).**
-The table column header implies the plan is prepared for an interview. Nothing says so.
-
-**8. Nit: Krishaan is never introduced (lines 42, 96).**
-Krishaan is presumably the project owner and whoever pays for the engines, but the doc never says so.
-
-**9. Nit: the "barred" rule is never stated (lines 56, 67, 78).**
-Lovable is "barred" from non-front-end phases. The rule that Lovable may only do front-end work is only implied.
-
-**10. Nit: the Phase 2 rationale is hard to follow (line 69).**
-"One point of fit beats the cheaper engine by one" only makes sense once you remember that fit counts double: claude is +2 on fit and −2 on cost, which still leaves it ahead by one. Saying that directly would help.
-
-**11. Nit: several smaller gaps.**
-- "AI chips" (line 19) is never defined.
-- "Visible profiles" (line 30) implies a visibility flag that isn't described.
-- How the 200-profile pool is chosen or ordered isn't stated.
-- The doc says re-swipes are idempotent but not whether a "no" can later become a "yes".
-- What the user sees when the 30-call daily AI cap is hit isn't stated.
-- Which columns count as "non-PII" is never listed; only email and phone are named as PII.
-
-**12. Nit: chat RLS is worded two ways (lines 18, 33).**
-The diagram says "participant of accepted match". The table says "sender must be a participant", which covers writes only. The test description on line 33 covers both reading and writing.
-
-**Verdict:** A reader can follow what is being built. How the work is split is only partly self-contained: one of the executors ("free") is never identified, and the phases have no scope of their own.
-
-The reviewer read only PLAN.md and its persona file. It did not check the plan's claims against the source repo.
+8. **Line 51 vs 105:** free's d is "fixed" at 4 but is 3 in phase 4, with no reason given.
+9. **Line 112:** "usage claims" is ambiguous (traffic/user numbers, or how-to-use claims?), and a gate checks for exactly this term.
+10. **Lines 56, 84, 133:** "gate" and "coverage gate" are used before risk 6 defines them. The plan doesn't say what the coverage gate measures.
+11. **Lines 9, 37:** the plan never says what the "hand-written Supabase shim" emulates (`auth.uid()`, roles, JWT claims). That affects how much the DB tests can be trusted.
+12. **Line 3 vs 44:** "Phases 1-4 of the previous plan" share numbers with this plan's phases 1-5.
+13. **Lines 26, 30:** "portfolio" (who uploads it, and why) and "the role row" (which tables) are not explained.
+14. **Lines 27, 135:** the AI cap is called "daily" in one place and "per-user" in another. State it once as a per-user daily cap with no global spend limit.
+15. **Lines 9, 57:** the plan doesn't say how `npm run test:db` relates to `scripts/check-backend.sh`.

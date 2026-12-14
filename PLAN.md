@@ -1,127 +1,153 @@
-# Vouch build plan
+# Vouch: finish, test and deploy (plan v2, 2026-12-13)
 
-Vouch is a job-referral marketplace. Candidates want an employee referral at a company, and referrers are employees willing to give one. Both sides swipe on each other's profiles. A mutual like opens a chat where they work out whether a referral makes sense. This plan belongs to Krishaan, who owns the project and pays for the coding agents below. The "Why" column is written so Krishaan can defend each choice in an interview.
+Vouch is a job-referral marketplace. Candidates and referrers swipe on each other, and a mutual like creates a match. Matched pairs can then chat. Phases 1-4 of the previous plan (called P1-P4 below to keep them apart from this plan's phases; see git history of this file and BUILDLOG.md) already built the swipe schema, PII column grants, the race-safe `record_swipe`, the AI module, the swipe UI and chat. This plan covers what's left: an audit, closing the backend gaps, auth flows, end-to-end tests with CI, deployment and an honest README.
 
-Source today: `/workspace/vouch-src/Vouch-cursor-finish-vouch-flow-dead` (Next.js 16 App Router, React 19, Tailwind 4, Supabase Auth/Postgres/Realtime/Storage, zod). It already has role onboarding, candidate/referrer profiles, jobs, a TS match scorer with node tests (`src/lib/matching/score.ts`), service-role match creation, and a realtime chat room gated on `matches.status = 'accepted'`. The current flow is "candidate requests intro, referrer accepts". This plan replaces that with mutual swiping and adds AI and privacy work.
+## What exists today (checked 2026-12-13)
 
-**Jobs.** Matching is person to person, not per job. Referrers keep posting jobs, and a referrer's jobs show on their card and their profile as context. `matches.job_id` stays in the schema but new matches leave it null. Making a match per job would multiply decks and swipes for no gain at demo scale.
+- Next.js 16 App Router, React 19, Tailwind 4, `@supabase/ssr`, zod 4. Server actions in 8 files (onboarding, both profile forms, post-job, chat, AI, discovery, admin seed).
+- 9 SQL migrations. Their names won't work with the Supabase CLI: `0000b_…` isn't a valid version, and two files share version `0001`. Nothing has been pushed to a real Supabase project yet, so renaming them is safe.
+- `npm run test:db`: a throwaway Postgres 17 (binaries in `.tools/pg17`) plus a hand-written Supabase shim (`tests/db/00_supabase_shim.sql`: the `anon`/`authenticated`/`service_role` roles, an `auth.users` table and `auth.uid()` read from the `request.jwt.claims` setting, so tests switch users with `set role` + a claims GUC). Tests cover privacy, swipes, the two-session swipe race, chat and the deck queries.
+- `npm test`: 40 node:test unit tests. CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests and build. It doesn't run DB tests.
+- Auth: login and signup pages exist. There's no password reset, no `/auth/confirm` route for email links, and logout is a GET route.
+- No Playwright and no git remote. Nobody has run the app against a real Supabase project.
+- Machine: Node 24, Playwright Chromium in `~/.cache/ms-playwright`, `gh` authenticated as k21december, repo-local git identity already set (Krishaan). **The Docker socket is permission-denied and there's no sudo**, so `supabase start` isn't an option here.
 
-All work happens in `/workspace/projects/vouch` (phase 1 copies the source in). Nothing gets deployed, pushed or published.
+## Architecture (target state after phase 5)
 
-## Architecture
+Items marked † don't exist yet and are built by the phase in brackets. Everything else exists today.
 
 ```
-Browser (Next.js client components, mobile-first)
-  SwipeDeck ──swipe()──▶ Server Action ──getUser()──▶ Supabase Auth
-                              │ computeScore() (TS, unit-tested)
-                              ▼ service-role rpc
-                        record_swipe(swiper, target, liked, score, breakdown)  ← SECURITY DEFINER, one transaction
-                              │ upsert swipe; if reciprocal like → upsert match (both responses accepted)
-                              ▼
-  MatchModal ◀── { matched, matchId } ──┘
-  ChatRoom ──insert──▶ chat_messages (RLS: participant of accepted match) ──Realtime──▶ other side
-  AI chips (tappable suggestion buttons) ──Server Action──▶ src/lib/ai (server-only) ──fetch──▶ Anthropic Messages API
-                                   └─ no key → deterministic template fallback; explanations cached on matches.ai_explanation
+Browser (React 19, mobile-first)
+  |  server actions (zod-validated)        Realtime websocket (chat_messages INSERT, RLS-filtered)
+  v                                                   ^
+Next.js 16 on Vercel  --@supabase/ssr, user JWT-->  Supabase
+  - middleware: session refresh, auth + role gate     - Auth (GoTrue): email/password, confirm, recovery
+  - /auth/confirm†[2]: verifyOtp(token_hash)            - Postgres + RLS + column grants (email/phone hidden)
+  - server actions: onboarding, profiles, swipe,      - record_swipe(): per-pair advisory lock -> match
+    sendMessage†[1], AI, post-job                     - Realtime publication†[1]: chat_messages
+  - service-role client only in seed + AI cache write - Storage: private portfolio bucket
+  - Anthropic API (server only, cached + daily cap)
 ```
 
-Components and the reason for each:
+Data flow for the core journey once phases 1-2 land: sign up, confirm the email through `/auth/confirm`, fill in onboarding (a server action that upserts `profiles` plus the role row, `candidates` or `referrers`), then the deck loads. The deck is read with the user's own session, so RLS decides who is visible. A swipe calls the `swipe()` action, which calls `record_swipe()`. That function takes `pg_advisory_xact_lock` on the pair, so two people liking each other at the same moment still produce exactly one match. On a mutual like the match modal opens and fetches the AI explanation (cached on the match row; the AI cap is 30 calls per user per UTC day, with no global spend cap). Candidates can upload a portfolio file to the private Storage bucket and read it back through a short-lived signed URL from `/api/portfolio/signed-url`. Storage policies today allow only the owner to read it; whether matched referrers should see it is a gap for the phase 1 audit to decide. Chat sends go through `sendMessage` (zod, plus a DB CHECK on length), and inserts reach the other side through Realtime `postgres_changes`, which RLS filters.
 
-| Piece | Choice | Why (interview answer) |
-| --- | --- | --- |
-| Framework | Keep Next.js + Supabase | Already built and working; a rewrite buys nothing. Server Actions keep secrets on the server. |
-| Swipes | New `swipes(swiper_id, target_id, liked, created_at)`, primary key `(swiper_id, target_id)` | One row per decision. Re-swiping overwrites the row, so the DB allows a pass to become a like later. The deck hides anyone already swiped, so in the UI a pass is final. |
-| Mutual match | `record_swipe` SQL function, `SECURITY DEFINER`, execute granted to `service_role` only | Checking "did they like me back" and inserting the match in one transaction removes the race where both people swipe at the same moment. Only the server can call it, so a client can't forge the score. |
-| Match storage | Reuse the existing `matches` row: `score` and `breakdown` (from `computeScore`) are written there on match, `candidate_response` and `referrer_response` are both set to `accepted`, and the existing `guard_match_write` trigger derives `status = 'accepted'` | These columns and the trigger already exist (0001, 0005). The swipe row doesn't store a score because nothing reads it before a match. The match row does, because the chat header and the AI explanation use the breakdown. |
-| Legacy matches | If a pair already has a `pending` or `declined` row from the old flow, a mutual like updates it to accepted instead of doing nothing | `matches` is unique on `(candidate_id, referrer_id)`. With `on conflict do nothing`, a pair with an old pending row would "match" but never unlock chat. The old accept/decline buttons go away. Remaining pending rows simply wait for a mutual swipe. |
-| Scoring | Stays in TypeScript (`computeScore`), run server-side when building the deck and when matching | It's already tested. Porting to SQL would duplicate logic. Deck = pool of up to 200 unswiped profiles of the opposite role whose `settings.profile_visible` isn't false, newest first, scored, top 20 returned. |
-| Swipe visibility | `swipes` readable only by the swiper | Like Tinder: you can't see who liked you until you match. Avoids pressure and data leaks. |
-| Privacy | PII = `profiles.email` and `profiles.phone` (the only contact fields in the schema). Column-level grants: `revoke select on profiles from anon, authenticated` then `grant select (<non-PII columns>)`; own email/phone via `get_my_contact()` definer function | RLS filters rows, not columns. Column grants are the Postgres feature for "hide these fields from everyone except the owner", and a query for `email` fails loudly rather than silently returning null. |
-| Chat | Existing `chat_messages` + Realtime. RLS on both select and insert: the user must be a participant of a match with `status = 'accepted'`, and on insert must also be the sender | Already present; phase 1 adds tests that prove a non-participant can't read or write. |
-| AI | `src/lib/ai/` with `explainMatch`, `suggestProfileEdits`, `suggestReplies`; plain `fetch` to the Anthropic Messages API, model `claude-haiku-5-5` (override with `AI_MODEL`) | No new dependency. Haiku is cheap and fast enough for short text. Inputs are built from non-PII fields only. Without `ANTHROPIC_API_KEY` it returns a template answer, so the app and tests run offline. Per-user daily cap (30 calls) counted in the existing `events` table. Over the cap, the user gets the template answer, not an error. |
-| Swipe UI | Pointer events + CSS transforms, buttons and arrow keys as alternatives | No animation library needed; keyboard/button paths keep it accessible. |
-| DB tests | `scripts/test-db.sh`: `initdb` a temp Postgres 17 cluster, load a small Supabase shim (`auth.uid()` from `request.jwt.claims`, roles `anon`/`authenticated`/`service_role`, `storage` stubs, `supabase_realtime` publication), apply migrations, run `tests/db/*.sql` with `ON_ERROR_STOP` | No Docker or Supabase CLI on this machine. This tests the real SQL and policies on real Postgres. |
+### Test layers (target; today only the first two exist)
 
-Data flow for one swipe: client calls `swipe(targetId, liked)` → server action verifies the session and role, loads both profiles, computes the score → admin client calls `record_swipe` → function inserts the swipe and, on a reciprocal like, upserts `matches` with both responses `accepted`, plus score and breakdown (the trigger sets `status`) → returns `{matched, matchId}` → client shows the match modal → chat page loads, AI explanation generated once and cached.
+| Layer | Runs where | What it proves |
+|---|---|---|
+| `npm test` (node:test) | anywhere | pure logic: zod schemas, deck rules, gesture math, AI decisions, safe `next` redirects |
+| `npm run test:db` | local Postgres 17 + shim | every table's RLS for anon, outsider, participant and owner; the swipe race; that `chat_messages` is in the realtime publication (phase 1 adds both the publication migration and this test) |
+| auth integration†[2] | local stack (below) | signup, email confirm, login, reset, through real GoTrue and Mailpit |
+| Playwright†[3] | local stack + `next start` | the main user journeys in two browser contexts at 390×844 |
+| live smoke†[4] | deployed URL | a subset of the journeys plus the two things the local stack can't run: **realtime chat delivery** and **portfolio upload/signed-URL read (Storage)** |
 
-## Phases
+**Local stack without Docker.** Phase 2 runs the real Supabase components as plain binaries: Postgres 17 (already in `.tools`), PostgREST, Supabase Auth (GoTrue) and Mailpit, behind a ~60-line Node proxy on :54321 that maps `/auth/v1` and `/rest/v1` the way Kong does. The same script runs in CI, so local and CI behave the same. The Realtime server (Elixir) and the Storage server aren't run locally. Realtime delivery and portfolio upload are tested only against the live deployment in phase 4 (step 4 of its prompt). In an interview this is the honest trade-off: the local stack gives hermetic, fast E2E on a machine with no Docker, and the two missing services get covered by the live smoke test.
 
-Each phase is one self-contained task handed to an AI coding agent (an "engine"), using the prompt stored for that phase in `plan.json`. Phases run in order, because each builds on the previous one's commits. After each phase, Claude Code in this repo reruns that phase's `done_when` checks from `plan.json` and reads the diff before the next phase starts. Krishaan reviews the result and approves the merge. A phase that fails its checks gets rerun or fixed before moving on.
+## Phases and engine choice
 
-Engines:
-- **claude**: Claude Code (Opus) running in this workspace.
-- **codex**: OpenAI Codex CLI, installed here.
-- **free**: a free-tier model behind a CLI coding agent (e.g. opencode with a free OpenRouter model). It is called "free" because the only thing the rubric relies on is its cost and rate limits.
-- **lovable**: Lovable, a browser-based app builder. It may only do front-end work, so it is barred from phases 1–3.
+An **engine** is the coding agent the runner launches for one phase: it gets the phase prompt from `plan.json`, works unattended in this repo, and the runner then executes the phase's `check` script. A **run** is one such launch; **turn limit** is the runner's cap on agent turns per run. The four engines:
+- **claude**: Claude Code CLI, billed to Krishaan's Claude plan ("plan credit").
+- **codex**: OpenAI Codex CLI, billed to Krishaan's OpenAI plan.
+- **free**: the runner's no-cost engine (a free-tier model behind the same CLI harness).
+- **lovable**: Lovable's hosted app builder. The runner's own policy restricts it to web front-end work.
 
-Rubric: total = 2a + b + c + d, each 1–5. a = capability fit, b = cost to Krishaan (5 = free), c = runs unattended here, d = output testable here. Ties go to the cheaper engine. Fit counts double, so one point of fit is worth two points of cost.
+Rubric: (a) capability fit, (b) cost to Krishaan, (c) runs unattended here, (d) output testable here. Each is 1-5 and **higher is always better**, so b=5 means cheapest (free) and b=1 most expensive. Anchors: 5 = no doubt, 3 = workable with known caveats, 1 = effectively ruled out. Total = 2a + b + c + d (max 25). **Tie-break:** on equal totals, the lower-cost engine (higher b) wins.
 
-Fixed per-engine scores used throughout:
-- b (cost): free 5, lovable 4 (1,000 credits already paid for), claude 3 (plan credit), codex 2 (plan unclear, so possibly pay-as-you-go).
-- c (unattended here): claude 5, free 4 (rate limits can stall long runs), codex 4 (installed, but auth/plan unconfirmed), lovable 1 (cloud builder, needs a browser and a person).
-- d (testable here): claude 5, free 5, codex 5, lovable 2 (code lands in Lovable's cloud/GitHub sync; it would have to be pulled back to test, and the GitHub sync conflicts with "do not publish").
+Fixed scores across phases:
+- **claude**: b=2 (plan credit; past phases cost $0.75-5.38, typically ~$2), c=5 (17 of 20 past runs finished; the misses were turn limits), d=5.
+- **codex**: b=3 (cost depends on an OpenAI plan that's unclear), c=4 (unattended CLI, but no track record on this machine), d=5.
+- **free**: b=5, c=1 (4 of 4 past runs errored with `UnknownError` before producing code), d=4 except phase 4, where d=3 because deploy output can only be checked against live services this engine can't be given secrets for.
+- **lovable**: b=3 (1,000 credits), c=2 (hosted builder, not driven from this shell), d=1 (output lives in Lovable, not in this repo's test harness). It's only allowed for web front ends, and every phase here is backend, test, infra or docs work, so a ≤2 everywhere.
 
-### Phase 1: Workspace import, swipe/match schema, PII privacy, DB test harness
+### Phase 1: Audit, migrations in CLI format, validation, RLS coverage, realtime publication
 
-Delivers: the source copied in and building; `scripts/test-db.sh` with the Supabase shim; existing migrations fixed so the eight existing files (0000 to 0005, two of which duplicate `profiles`) apply to a fresh DB; new migration `0006_swipes_privacy.sql` (swipes, `record_swipe`, column grants, `get_my_contact`, `matches.ai_explanation`); every `select *`/email/phone read on `profiles` from a user session replaced; DB tests for privacy, swipes and chat RLS.
-Done when: `npm run test:db`, lint, typecheck, `npm test` and build all pass.
+Builds `AUDIT.md` (feature × works end-to-end? × evidence × gap × fixing phase). Renames migrations to `YYYYMMDDHHMMSS_name.sql` and adds `supabase/config.toml`. Puts zod schemas behind every server action, adds a `sendMessage` action plus a DB length CHECK, and makes the AI cache write conditional so two concurrent writers can't overwrite each other. Adds the realtime publication migration, an RLS test for every table and a coverage gate (`scripts/check-rls-coverage.sh`: fails if any public table has RLS off or isn't named in any `tests/db` file), and makes the seed idempotent.
+Check: `bash scripts/check-backend.sh`, which runs lint, typecheck, `npm test`, `npm run test:db`, the migration-name and RLS-coverage gates with their self-tests, and the build. A **gate** throughout this plan is a check script that exits nonzero on failure.
 
 | Engine | a | b | c | d | Total |
-| --- | --- | --- | --- | --- | --- |
-| claude | 5 | 3 | 5 | 5 | **23** |
-| codex | 4 | 2 | 4 | 5 | 19 |
-| free | 2 | 5 | 4 | 5 | 18 |
-| lovable | 1 | 4 | 1 | 2 | 9 (also barred: not a front end) |
+|---|---|---|---|---|---|
+| claude | 5 | 2 | 5 | 5 | **22** |
+| codex | 4 | 3 | 4 | 5 | 20 |
+| free | 2 | 5 | 1 | 4 | 14 |
+| lovable | 1 | 3 | 2 | 1 | 8 |
 
-**Pick: claude.** Security-critical SQL across eight overlapping migrations plus a Postgres test shim is long multi-file reasoning, which is where the free models are weakest.
+**Choice: claude.** The work is multi-file RLS and SQL reasoning with concurrency, which is exactly where capability decides the outcome.
 
-### Phase 2: Server-side deck and swipe actions for both roles
+### Phase 2: Docker-free local Supabase stack and auth flows
 
-Delivers: pure `buildDeck`, `getDeck()` and `swipe()` server actions, the old intro-request/accept code replaced for both roles, unit tests for the deck, and a DB test proving the deck's column lists work under the phase 1 grants.
-Done when: those tests plus everything from phase 1 pass, and nothing imports the removed request actions.
-
-| Engine | a | b | c | d | Total |
-| --- | --- | --- | --- | --- | --- |
-| claude | 5 | 3 | 5 | 5 | **23** |
-| free | 4 | 5 | 4 | 5 | 22 |
-| codex | 4 | 2 | 4 | 5 | 19 |
-| lovable | 1 | 4 | 1 | 2 | 9 (barred: back end) |
-
-**Pick: claude.** It's well specified, but it replaces the old request/accept flow in several files and both roles, so it edges out the cheaper engine. Claude's +1 fit (worth +2) cancels its −2 on cost, and its +1 on running unattended puts it one point ahead.
-
-### Phase 3: AI module (explanations, profile suggestions, reply suggestions)
-
-Delivers: `src/lib/ai/` (prompt builders with a non-PII allow-list, `fetch` client, template fallbacks, cap check) with tests, including one asserting no email/phone reaches a prompt. No database or UI code.
-Done when: `npm test`, typecheck and lint pass and `package.json` dependencies are unchanged.
+Builds `scripts/local-stack.sh` (pinned PostgREST, GoTrue and Mailpit binaries, a Node gateway, generated JWT keys in a gitignored `.env.e2e`). Adds `/auth/confirm` (`verifyOtp`), forgot and reset password pages, POST logout and a safe `next` redirect. An integration test drives signup → confirm → login → reset through Mailpit.
+Check: `bash scripts/check-auth.sh`.
 
 | Engine | a | b | c | d | Total |
-| --- | --- | --- | --- | --- | --- |
-| free | 5 | 5 | 4 | 5 | **24** |
-| claude | 5 | 3 | 5 | 5 | 23 |
-| codex | 5 | 2 | 4 | 5 | 21 |
-| lovable | 1 | 4 | 1 | 2 | 9 (barred: back end) |
+|---|---|---|---|---|---|
+| claude | 5 | 2 | 5 | 5 | **22** |
+| codex | 4 | 3 | 4 | 5 | 20 |
+| free | 2 | 5 | 1 | 4 | 14 |
+| lovable | 1 | 3 | 2 | 1 | 8 |
 
-**Pick: free.** A single isolated module with pure prompt builders and a mocked `fetch` is routine work any engine does fully, so the $0 engine wins.
+**Choice: claude.** Wiring GoTrue's own migrations, Supabase roles and a Kong-like gateway by hand takes long debugging sessions. The free engine is weakest there and has never finished a run.
 
-### Phase 4: Mobile-first swipe UI, match modal, chat and AI wiring
+### Phase 3: Playwright journeys, phone layout gate and CI
 
-Delivers: swipe deck UI, match modal, chat polish, AI server actions (cache, cap, participant check) wired into chat, the match modal and profile forms, and the bottom nav. Starts only after phase 3 passes its checks, because it imports `src/lib/ai`.
-Done when: all checks pass, `npm run start` serves `/` and `/login`, and README has the manual two-browser checklist.
+Covers 8 journeys, one spec file each, using two browser contexts for matching and chat:
+1. Candidate signup → confirm link from Mailpit → onboarding → deck shows a seeded referrer.
+2. Referrer signup → onboarding → profile edit: invalid input shows the zod error, valid input survives a reload.
+3. Mutual match across two contexts: match modal with both names and the fallback AI text, the match in both Matches lists, the same person not offered again.
+4. Chat: sender sees the message, the other user sees it after reload (no-reload delivery is tagged `@live`), empty and 2001-char messages rejected.
+5. Password reset via `/forgot-password` → Mailpit → `/reset-password` → login; an unknown email gets the same message.
+6. Privacy: no network response seen by A contains B's email or phone.
+7. Auth gates: logged-out redirects to `/login?next=…`, wrong role redirected away, POST logout ends the session.
+8. Layout: every main page per role at 390×844 with no horizontal scroll and no broken images, with a screenshot saved.
+
+Done when all 8 pass twice in a row on the mobile and desktop projects. CI gets a `db` job and an `e2e` job on the same stack script, and the workflow is validated with `actionlint`. A self-test proves the gate fails on a failing spec.
+Check: `bash scripts/check-e2e.sh`.
 
 | Engine | a | b | c | d | Total |
-| --- | --- | --- | --- | --- | --- |
-| claude | 5 | 3 | 5 | 5 | **23** |
-| free | 3 | 5 | 4 | 5 | 20 |
-| codex | 4 | 2 | 4 | 5 | 19 |
-| lovable | 3 | 4 | 1 | 2 | 13 |
+|---|---|---|---|---|---|
+| claude | 5 | 2 | 5 | 5 | **22** |
+| codex | 4 | 3 | 4 | 5 | 20 |
+| free | 3 | 5 | 1 | 4 | 16 |
+| lovable | 1 | 3 | 2 | 1 | 8 |
 
-**Pick: claude.** Lovable is the UI specialist, but it generates Vite React rather than Next.js App Router with Server Actions, can't run here, and its GitHub sync would publish the repo. That puts its fit at 3. The free engine's fit is also 3 because this phase touches many routes at once.
+**Choice: claude.** Multi-context flake hunting across Next, GoTrue and Postgres rewards long reasoning. Codex is the runner-up if plan credit runs short.
+
+### Phase 4: Deploy to Supabase and Vercel, then smoke-test the live URL
+
+Starts by asking Krishaan for secrets through **secret cards**: the runner's prompt for one secret value at a time, entered by Krishaan and never shown in chat or logs. One card each for `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`, the anon key, the service-role key, `VERCEL_TOKEN` (plus team scope if any), and an optional `ANTHROPIC_API_KEY`. The phase stops there until they're provided. Runs `supabase link`, `db push` and `config push` (auth URLs, email templates), then a live RLS probe with the anon key. Sets Vercel env vars, runs `vercel deploy --prod`, seeds demo accounts and runs the Playwright `live` project: realtime chat across two contexts without reload, a candidate portfolio upload read back by its owner through a signed URL (and refused for any other user), the generic reset message, and the phone-layout and privacy checks.
+Check: `bash scripts/check-live.sh`.
+
+| Engine | a | b | c | d | Total |
+|---|---|---|---|---|---|
+| claude | 5 | 2 | 5 | 5 | **22** |
+| codex | 4 | 3 | 4 | 5 | 20 |
+| free | 2 | 5 | 1 | 3 | 13 |
+| lovable | 1 | 3 | 2 | 1 | 8 |
+
+**Choice: claude.** The phase handles production credentials and needs judgment about irreversible steps (`db push`), so the most capable engine with a reliable finishing record goes here.
+
+### Phase 5: README with architecture, decisions and a verified test inventory
+
+Rewrites the README: a mermaid architecture diagram, a decision table (choice, why, alternative rejected) for interview prep, and test counts generated from real runs. It also lists what isn't tested and the live URL with the date of the last smoke test. A gate rejects stale counts, dead paths and usage claims, meaning adoption or traffic claims ("used by", "500 users", "trusted by", "production-ready") that no data backs.
+Check: `bash scripts/check-readme.sh`.
+
+| Engine | a | b | c | d | Total |
+|---|---|---|---|---|---|
+| claude | 5 | 2 | 5 | 5 | **22** |
+| codex | 4 | 3 | 4 | 5 | 20 |
+| free | 3 | 5 | 1 | 4 | 16 |
+| lovable | 1 | 3 | 2 | 1 | 8 |
+
+**Choice: claude.** The README has to explain design choices accurately across the whole codebase. On paper the free engine fits a docs phase, but its 0-for-4 record makes it unlikely to finish unattended.
+
+No phase is tied. Claude wins every phase by 2 points over codex, and in each case the margin comes from capability (a, weighted ×2) and the known track record (c). Codex has a=4, c=4, d=5 in every phase, so if its cost turns out to be $0 on Krishaan's plan, b rises to 5 and it ties claude at 22 in **all five** phases. The tie-break would then pick codex everywhere. That's worth checking before running; if it happens, keep claude at least for phases 2 and 4, where the c score (no track record vs. 17 of 20 finished) is the real risk, by re-scoring c honestly rather than leaning on the tie-break.
 
 ## Risks
 
-- **Migration drift.** `0000_create_profiles.sql` and `0001_init.sql` both create `profiles`. Phase 1 must prove a fresh database applies all migrations in order before adding anything.
-- **Shim vs real Supabase.** The local shim imitates `auth.uid()` and the roles but isn't the real Supabase. Policies that pass here could still behave differently on hosted Supabase (Realtime authorization especially). Krishaan should run `supabase db push` against a dev project before any launch. This plan doesn't.
-- **Column grants break `select *`.** Any existing `.select("*")` on `profiles` from a user session will start failing. Phase 1 must grep and fix every caller, and `npm run build` alone won't catch it, so phase 2's tests have to cover the profile reads.
-- **AI cost and leakage.** Prompts must never include email/phone. Phase 3 adds a test that asserts this. The daily cap limits spend, but it's per user, not global.
-- **No end-to-end browser test.** Without a running Supabase stack, the UI is checked by build, typecheck, lint and unit tests of the pure gesture/deck logic. Someone still needs to tap through it by hand on a phone-sized viewport.
-- **Free engine rate limits.** Phase 3 might stall. If it does, rerun it, since its prompt in `plan.json` is self-contained. If it fails twice, hand it to claude. Phase 4 waits either way.
-- **Deck scaling.** Scoring up to 200 profiles in Node for each deck load is fine for a demo, but at real scale it should move to precomputed scores.
+1. **Local stack fidelity.** GoTrue + PostgREST without Kong or Realtime isn't real Supabase. Mitigation: pinned versions that match hosted Supabase where possible, the same script in CI, and realtime and storage covered by the phase 4 live smoke test. If GoTrue has no prebuilt Linux binary, phase 2 builds it with Go (install the Go tarball to `~/tools`) instead of skipping it.
+2. **Migration rename.** Renaming is safe only because nothing has been pushed yet. Phase 4 must run `db push --dry-run` and show the list before the real push. Once pushed, migrations are append-only.
+3. **Secrets.** Phase 4 can't finish unattended: it stops for secret cards. Secrets go only in gitignored `.env.deploy.local` (mode 600), checked with `git check-ignore` before writing. If Krishaan doesn't provide them, the phase reports exactly what's missing and its check fails honestly.
+4. **CI never runs on GitHub until a remote exists.** There's no remote. Phase 3 validates the workflow with actionlint and runs the same scripts locally. Phase 4 asks Krishaan before creating a GitHub repo or pushing anything.
+5. **Email on live.** Supabase's built-in SMTP is rate-limited (a few emails per hour). The live smoke test uses pre-seeded, pre-confirmed demo accounts and checks only that the reset request returns the generic message. It doesn't read real inboxes.
+6. **Self-written gates.** Each phase writes its own check script, which could end up too weak. Every gate needs a self-test that feeds it a broken input and confirms it fails, and each later gate calls the earlier ones so regressions show up.
+7. **Cost.** At historical rates the five claude phases come to roughly $10-20 of plan credit. Phase 3 is the most likely to hit a turn limit. If it does, rerun it: the check is resumable because it only tests the end state.
+8. **Things to watch:** Next 16 deprecates `middleware.ts` in favour of `proxy.ts` (it works for now, so leave it); Supabase email links use PKCE/token_hash, so the hosted email templates must point at `/auth/confirm`; the AI cap is per user per UTC day (30 calls), not a global spend cap.
