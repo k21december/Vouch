@@ -96,6 +96,92 @@ Gate: `bash scripts/check-backend.sh` runs lint, typecheck, unit tests, DB tests
 
 **Seed.** `seedDemoData` is idempotent: it finds existing demo users by their stable `@vouch-demo.test` emails, creates only missing ones, and upserts profiles and role rows by id. Seeded users have finished onboarding (role + role row). It creates no swipes or matches. `src/lib/seed/seed.test.ts` runs it twice against an in-memory fake admin client and asserts the second run inserts nothing.
 
+## Local stack (phase 2): Supabase without Docker
+
+One command starts it; keys and URLs land in `.env.e2e` (gitignored, generated on first `up`):
+
+```bash
+bash scripts/local-stack.sh up       # also: down | status | reset (reset = down + wipe the database)
+```
+
+**Why not `supabase start`.** The CLI runs every service as a Docker container, and the dev machine has no usable Docker socket (permission denied, no root). So the stack runs the same upstream programs as plain processes instead:
+
+| Process | What | Port |
+|---|---|---|
+| Postgres 17 | `.tools/pg17` (or `/usr/lib/postgresql/17` in CI), data in `.tools/run/pgdata`, loopback TCP only, trust auth | 54322 |
+| GoTrue (Supabase Auth) | Official release binary, pinned | 54331 (internal) |
+| PostgREST | Official static binary, pinned | 54330 (internal) |
+| Mailpit | Catches every email GoTrue sends; HTTP UI + API / SMTP | 54324 / 54325 |
+| Gateway | `scripts/local-gateway.mjs`, `node:http` only, stands in for Kong | 54321 |
+
+Same ports as `supabase start` for the gateway (54321), DB (54322) and mail UI (54324), so the app config is the familiar one (`NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321`).
+
+**Not run locally: Realtime and Storage.** Both are Elixir/Node services with their own databases and config that the CLI only ships as containers; neither is needed to test auth. What the UI does without them:
+- Chat: messages are loaded on the server when the page renders, and a sent message is added from the server action's reply, so a conversation is complete after a reload. The Realtime subscription reports `CHANNEL_ERROR`/`TIMED_OUT` and the room shows "Live updates are unavailable. Reload to see new messages."
+- Portfolio upload: the gateway has no `/storage/v1` route, the upload fails, and the form says file storage may be unavailable and the profile was not changed.
+
+**How `up` works.** Binaries are downloaded once into `.tools/dl`, checked against the sha256 in `scripts/stack-versions.env` (a mismatch deletes the file and stops), and unpacked into `.tools/<name>-<version>`. The sha256 values were recorded from the GitHub release downloads on 2026-12-13 (trust on first use; none of the three projects publishes a signed checksum for these assets). On a fresh data dir it bootstraps once:
+
+1. `scripts/stack/roles.sql`: the Supabase roles (`anon`, `authenticated`, `service_role` with `BYPASSRLS`, `authenticator` with `LOGIN` that PostgREST switches from, `supabase_auth_admin`) and an empty `auth` schema owned by `supabase_auth_admin`.
+2. `auth migrate`: GoTrue creates its own `auth.users`, `auth.uid()` and the rest, exactly as on a hosted project. Nothing fake.
+3. `scripts/stack/after-auth.sql`: auth grants, then `tests/db/supabase_base.sql` (storage stub, `supabase_realtime` publication, Supabase's default grants). `test:db` loads the same file from its shim, which adds a fake `auth` only there.
+4. Every `supabase/migrations/*.sql` in order.
+
+Each process starts under `setsid` with a pid file and log in `.tools/run/`; `down` kills each process group (Postgres gets SIGINT, its fast shutdown). `up` is idempotent: running services are left alone.
+
+**Keys.** `scripts/stack/gen-env.mjs` makes a random 256-bit JWT secret and signs HS256 `anon` and `service_role` JWTs with `node:crypto`, the same shape as Supabase's legacy API keys. GoTrue signs user sessions with the same secret, and PostgREST verifies all of them with it.
+
+**Gateway.** Like Kong in Supabase: `/auth/v1/*` goes to GoTrue and `/rest/v1/*` to PostgREST with the prefix stripped, and `apikey`/`Authorization` pass through untouched so PostgREST sees the caller's JWT. Like Kong's key-auth plugin it refuses requests whose `apikey` isn't the anon or service key (401 `Invalid API key`), except GoTrue's browser redirect endpoints (`/verify`, `/callback`, `/authorize`). It also serves `supabase/templates/*.html` at `/email/`, because GoTrue loads custom templates from a URL.
+
+**Email.** GoTrue's SMTP points at Mailpit; `SITE_URL` is `http://localhost:3100`. Open http://127.0.0.1:54324 to read the mail. The hosted project uses the same template files through `auth.email.template` in `supabase/config.jsonc` (the current CLI writes `config.jsonc`, not `config.toml`; same keys).
+
+## Auth flows (phase 2)
+
+```
+Sign up
+  /signup form ──POST──▶ /auth/signup ── zod ──▶ supabase.auth.signUp ──▶ GoTrue ──SMTP──▶ mail
+       ◀── 303 /signup?sent=1 ("Check your email")
+  mail link {SITE_URL}/auth/confirm?token_hash=…&type=email
+       ──GET──▶ /auth/confirm ──▶ verifyOtp({ type, token_hash }) ──▶ session cookies
+       ◀── 303 safeNext(next) ?? /onboarding
+
+Log in
+  /login form ──POST──▶ /auth/login ──▶ signInWithPassword
+       ok:  303 safeNext(next) ?? /candidate | /referrer | /onboarding (by role)
+       err: 303 /login?error=invalid | unconfirmed | input
+
+Forgot / reset
+  /forgot-password ──POST──▶ /auth/forgot-password ──▶ resetPasswordForEmail
+       ◀── 303 /forgot-password?sent=1   (always, account or not)
+  mail link /auth/confirm?token_hash=…&type=recovery ──▶ verifyOtp ──▶ 303 /reset-password
+  /reset-password ──POST──▶ /auth/reset-password ── zod (min 8, confirm matches) ──▶ updateUser ──▶ 303 /
+
+Log out
+  <form method=post action=/auth/logout> ──▶ signOut ──▶ 303 /login      (GET /auth/logout → 405)
+
+Every page request: src/proxy.ts refreshes the session cookie.
+  no session + protected prefix        → /login?next=<path>
+  session, no role, protected page     → /onboarding (except /onboarding and /reset-password)
+  session on /login or /signup         → role home
+```
+
+Decisions:
+
+- **Forms posting to route handlers, not client-side `supabase.auth` calls.** The session lives in cookies the server sets (the `@supabase/ssr` pattern), zod runs on the server where it can't be skipped, and the pages work without JavaScript. Route handlers rather than server actions because each step is then a plain HTTP request with a fixed 303 `Location`, which the integration tests (and `curl`) can drive directly. Server actions check `Origin` for you; route handlers don't, so `src/lib/auth/form.ts` does: a POST whose `Origin` isn't this host gets 403. A request with no `Origin` is allowed, since browsers always send it on POST and a non-browser client has no victim cookies to ride.
+- **verifyOtp with `token_hash` instead of the default `{{ .ConfirmationURL }}`.** The default link goes to GoTrue's `/verify`, which puts the session in a URL fragment for browser JavaScript to pick up; the server never sees it. With `token_hash` the link comes to our own `/auth/confirm`, the server exchanges it for a session and sets the cookie before the first page renders. It also works when the email is opened in a different browser from the one that signed up, which the PKCE `?code=` flow doesn't (it needs the code verifier cookie from the original browser). This is Supabase's documented SSR setup. The link is single-use; a reused or expired link lands on `/login?error=link`.
+- **POST-only logout.** A GET logout can be triggered by any page that embeds `<img src="https://vouch…/logout">`. Logout is now a POST with the Origin check; the old `GET /logout` route is deleted and `GET /auth/logout` answers 405. The settings screen and the admin debug page use a form.
+- **The same reset message for every email.** "If an account exists for that email, we sent a link." If the answer differed, anyone could test which emails have accounts. The integration test checks status, `Location` and body are byte-identical for a known and an unknown address, and that no mail goes to the unknown one. Signup does the same: GoTrue returns an obfuscated success for an existing email, and the page says "Check your email" either way. Remaining leak: response *timing* (sending mail takes longer); fixing that needs a queue, noted below.
+- **`safeNext`** (`src/lib/auth/safeNext.ts`): `?next=` is only followed if it is a same-origin path. It rejects `//evil.com`, `/\evil.com` (browsers treat `\` as `/`), control characters, absolute URLs and `javascript:`, then re-parses against a dummy origin and checks the origin didn't change. Unit tests list each case.
+- **Errors are codes, not text.** Redirects carry `?error=invalid` and the page maps known codes to fixed messages, so nothing from the URL is reflected into the page.
+- **`middleware.ts` → `proxy.ts`**, the Next 16 name. The role check costs one `profiles` query per protected page load; fine at this size, and the alternative (role in a JWT custom claim) needs an auth hook.
+- **`/api/health` reads `candidate_profiles`, not `profiles`.** `anon` has no grant on `profiles` (contact columns), so the old health check failed for every signed-out caller. It now heads a table `anon` may query; RLS returns zero rows, which still proves app → PostgREST → Postgres.
+
+### Integration tests (`npm run test:integration`)
+
+`tests/integration/auth.test.ts`, node:test, against the running stack and `next start -p 3100`. Gate: `bash scripts/check-auth.sh` runs `check-backend.sh`, `local-stack.sh reset` + `up`, `next build`, starts the app under `setsid`, waits for `/api/health` to say `ok`, runs the suite, and always tears down (trap kills the app's process group and runs `local-stack.sh down`). `--self-test` runs the suite with a wrong anon key and fails if the suite passes. CI job `auth` runs both, caching the downloaded binaries keyed on `scripts/stack-versions.env`.
+
+What the 12 tests cover: GoTrue signup → Mailpit → `/auth/confirm` sets `sb-…-auth-token` and redirects to `/onboarding` (and the link is single-use); the `/signup` form path; unconfirmed login message; short password refused; wrong password; safe/unsafe `next`; forgot → Mailpit → recovery link → mismatch refused → new password works and the old one doesn't; identical forgot-password response for an unknown email; `/reset-password` needs a session; logout is POST only, refuses a cross-site Origin and clears the cookie; anon can't read `profiles.email` through the gateway (401, `42501`); the seed run twice leaves row counts unchanged.
+
 ## Stack
 
 - Next.js (App Router), React, TypeScript, Tailwind
@@ -134,7 +220,7 @@ Referrer cards list the referrer's jobs (title, company) as context. Matching it
 
 ## Local setup
 
-1. Create a Supabase project (or use the local CLI). Do not point this app at a production project unless you mean to.
+1. Create a Supabase project, or run the Docker-free local stack with `bash scripts/local-stack.sh up` and copy `.env.e2e` to `.env.local` (see "Local stack"). Do not point this app at a production project unless you mean to.
 2. Copy `.env.example` to `.env.local` and fill in the values.
 3. Apply the SQL in `supabase/migrations` in filename order. In the dashboard, paste each file into the SQL editor. With the CLI, from this directory:
 
@@ -167,7 +253,7 @@ Referrer cards list the referrer's jobs (title, company) as context. Matching it
 
 Next.js inlines `NEXT_PUBLIC_*` when it builds. Changing those in a host does not affect an already built deployment until you build again.
 
-If email confirmation is enabled in Supabase Auth, signup stays on the page and asks the person to confirm before onboarding. If confirmation is off, signup continues straight through.
+Email confirmation is on (`enable_confirmations: true` in `supabase/config.jsonc`). Signup shows "Check your email"; the link in the mail signs the person in and sends them to onboarding. See "Auth flows" below.
 
 ## AI features
 
@@ -261,7 +347,9 @@ The route does not return the project URL, key material, whether the service-rol
 ## Known gaps
 
 - `record_swipe` needs the candidate's `candidate_profiles` row and the referrer's `referrer_profiles` row to exist (foreign keys from `matches`). Onboarding creates both, so the deck should only show people who finished onboarding.
-- The DB tests run against a local shim, not real Supabase. Run `supabase db push` against a dev project before trusting the policies in production.
+- `npm run test:db` runs against a shim of `auth`/`storage`. The local stack (`scripts/local-stack.sh`) applies the same migrations on top of GoTrue's real `auth` schema, and the integration suite exercises them through PostgREST, but neither is a hosted project. Run `supabase db push` against a dev project before trusting the policies in production.
+- Realtime and Storage don't run in the local stack, so live chat delivery and portfolio upload are only testable against a hosted project.
+- Forgot-password returns identical responses for known and unknown emails, but the known case takes longer (GoTrue sends the mail before answering). Closing that timing gap needs the mail sent from a background job.
 - The score uses skills, domains, seniority, impact, and intent role. Jobs are shown on referrer cards but are not a score input.
 - Full feature-by-feature status and open gaps: [AUDIT.md](AUDIT.md).
 - The deck excludes swiped ids by putting them in the request URL. Past roughly a thousand swipes per user that URL gets too long, and the filter should move into SQL.

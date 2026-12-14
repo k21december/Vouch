@@ -1,4 +1,4 @@
-# Vouch audit (phase 1, 2026-12-13)
+# Vouch audit (phase 1, 2026-12-13; auth rows updated in phase 2)
 
 One row per feature. "Works end to end?" names the test that backs the claim.
 Nothing has been run against a real Supabase project yet, so no row is proven
@@ -8,11 +8,11 @@ migrations applied). Browser journeys come with Playwright in phase 3.
 
 | Feature | Files | Server action/route | Validated input? | RLS-tested? | Works end to end? | Gap | Fixed in phase |
 |---|---|---|---|---|---|---|---|
-| Sign up | `src/app/signup/page.tsx` | client `supabase.auth.signUp` | Browser `required` fields only; GoTrue checks the password | n/a (auth schema) | untested | `emailRedirectTo` points at `/onboarding` with no code/token exchange, so the confirm link does not sign the user in | 2 |
-| Email confirm | none | none | n/a | n/a | untested | No `/auth/confirm` route to call `verifyOtp` / `exchangeCodeForSession` | 2 |
-| Login | `src/app/login/page.tsx` | client `signInWithPassword` | GoTrue | n/a | untested | No server-side rate limit beyond Supabase's own | 2 |
-| Logout | `src/app/logout/route.ts`, `src/features/settings/screen.tsx` | `GET /logout` | n/a | n/a | untested | GET signs out, so any page can log a user out with `<img src=/logout>` (CSRF) | 2 (POST form / server action) |
-| Password reset | none | none | n/a | n/a | untested | Missing: no "forgot password" page, no update-password page | 2 |
+| Sign up | `src/app/signup/page.tsx`, `src/app/auth/signup/route.ts` | `POST /auth/signup` → `signUp` | yes, `SignUpSchema` (email, password 8..72) | n/a (auth schema) | yes: `tests/integration/auth.test.ts` (local stack) | Was a client call with no confirm route | 2 (fixed) |
+| Email confirm | `src/app/auth/confirm/route.ts`, `supabase/templates/*.html` | `GET /auth/confirm` → `verifyOtp` | yes, `OtpTypeSchema`, `safeNext` | n/a | yes: integration (Mailpit link → cookie → /onboarding) | was missing | 2 (fixed) |
+| Login | `src/app/login/page.tsx`, `src/app/auth/login/route.ts` | `POST /auth/login` → `signInWithPassword` | yes, `LoginSchema` | n/a | yes: integration (wrong password, unconfirmed, next) | No app-level rate limit; relies on GoTrue's | 2 (fixed) |
+| Logout | `src/app/auth/logout/route.ts`, settings + admin debug forms | `POST /auth/logout` (GET → 405) | Origin check | n/a | yes: integration | GET logout was CSRF-able; route deleted | 2 (fixed) |
+| Password reset | `src/app/{forgot,reset}-password/page.tsx`, `src/app/auth/{forgot,reset}-password/route.ts` | `resetPasswordForEmail`, `updateUser` | yes, `ForgotPasswordSchema`, `ResetPasswordSchema` | n/a | yes: integration (old password fails, new works; unknown email identical) | Response timing still differs for known/unknown email | 2 (fixed) |
 | Onboarding (candidate / referrer) | `src/app/onboarding/*` | `completeOnboarding` | yes, `OnboardingSchema` (`validation.test.ts`) | yes, `60_rls_profiles.sql`, `61_rls_role_profiles.sql` (role change refused) | partial: schema + RLS tests | none known | 1 |
 | Candidate profile | `src/app/candidate/profile/*` | `updateCandidateProfile` | yes, `CandidateProfileSchema` | yes, `61_rls_role_profiles.sql` | partial: schema + RLS tests | none known | 1 |
 | Portfolio upload / read | `src/app/candidate/profile/actions.ts`, `src/app/api/portfolio/signed-url/route.ts` | `uploadPortfolio`, `GET /api/portfolio/signed-url` | yes, `PortfolioFileSchema` (PDF, ≤10 MB), `CandidateIdSchema` | yes, `67_rls_storage_portfolios.sql` | partial: RLS test | Was owner-or-any-match; now owner + referrers with an **accepted** match (decision below) | 1 |
@@ -27,9 +27,9 @@ migrations applied). Browser journeys come with Playwright in phase 3.
 | Settings | `src/app/settings/page.tsx`, `src/features/settings/screen.tsx` | client `profiles.update({ settings })` | no; free-form jsonb from the browser | owner-only update covered by `60_rls_profiles.sql` | untested | Toggles are stored but nothing reads them; write bypasses zod | 2 (move to a server action or delete the toggles) |
 | Admin seed (page) | `src/app/admin/seed/*` | `runSeed` | no client input; `DEV_ADMIN_EMAILS` allow-list | n/a (service role) | partial: `seed.test.ts` | Was not idempotent | 1 |
 | `/api/seed` | `src/app/api/seed/route.ts` | `POST` | `x-seed-secret` header, constant-time compare; no body read | n/a | partial: `seed.test.ts` | Same seed code | 1 |
-| `/api/health` | `src/app/api/health/route.ts` | `GET` | no input | n/a | untested | none | 4 (smoke-test on the live URL) |
+| `/api/health` | `src/app/api/health/route.ts` | `GET` | no input | n/a | yes: `check-auth.sh` waits for `ok:true` on the local stack | Read `profiles`, which anon can't, so it failed for signed-out callers; now reads `candidate_profiles` | 2 (fixed); live URL in 4 |
 | Legacy redirects `/requests` `/post-job` `/portfolio` `/discover` `/chats` `/matches` `/profile` | `src/app/<name>/page.tsx`, `redirectForRole` | server redirect by role | no input | n/a | untested | Kept so old links land somewhere | 3 (E2E covers one) |
-| Middleware | `src/middleware.ts` | session refresh, protected prefixes, auth-page bounce | n/a | n/a | untested | Next 16 renamed `middleware.ts` to `proxy.ts`; still works, build prints "Proxy (Middleware)" | won't fix now: rename is cosmetic, do it with the auth work if touched |
+| Middleware (`src/proxy.ts`) | `src/proxy.ts` | session refresh, `/login?next=`, role-less → `/onboarding` | `safeNext` on `next` | n/a | yes: integration (`/reset-password` without session) | Renamed to Next 16 `proxy.ts` | 2 (fixed) |
 
 ## Decisions recorded during the audit
 
@@ -50,12 +50,15 @@ Fixed in phase 1 (this phase):
 9. Dead tables/columns (`decisions`, match responses). Dropped.
 10. DB tests were not in CI. New `db` job installs PostgreSQL 17 from PGDG.
 
+Fixed in phase 2:
+11. Password reset: `/forgot-password` + `/reset-password`, same message for every email.
+12. `/auth/confirm` exchanges the email `token_hash` for a session with `verifyOtp`.
+13. Logout is POST only (`/auth/logout`, Origin-checked); `GET /logout` deleted.
+15. Local Supabase without Docker: `scripts/local-stack.sh` runs Postgres, GoTrue, PostgREST, Mailpit and a gateway; auth is tested end to end against it (`scripts/check-auth.sh`). Realtime and Storage still don't run locally.
+19. `/api/health` failed for signed-out callers (anon can't read `profiles`).
+
 Open:
-11. No password reset flow (phase 2).
-12. No `/auth/confirm` route; signup confirmation link doesn't exchange the token (phase 2).
-13. Logout is a GET route, CSRF-able (phase 2).
-14. Settings toggles write unvalidated jsonb from the browser and nothing reads them (phase 2).
-15. No local Supabase stack: Docker is unavailable on the dev machine, so `supabase start` can't run; DB tests use a shim of `auth`/`storage` instead (phase 2 decides how to get a real stack).
+14. Settings toggles write unvalidated jsonb from the browser and nothing reads them (planned for phase 2, not done: outside this phase's auth scope; next).
 16. No browser E2E tests of any journey (phase 3).
 17. Nothing deployed; `/api/health` never hit on a live URL (phase 4).
 18. Swiped-ids-in-URL limit and per-user-only AI cap (won't fix, reasons in the table).
