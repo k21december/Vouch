@@ -79,15 +79,6 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    } catch {
-      // Still leave the page if the client cannot be created.
-    }
-    window.location.href = "/";
-  };
 
   return (
     <div className="min-h-[calc(100dvh-96px)] w-full">
@@ -125,12 +116,14 @@ export default function SettingsScreen() {
 
         <SettingsSection title="Account">
           <div className="p-5">
-            <button
-              onClick={handleLogout}
-              className="text-sm font-medium text-red-500 hover:text-red-400 transition-colors"
-            >
-              Log Out
-            </button>
+            <form method="post" action="/auth/logout">
+              <button
+                type="submit"
+                className="text-sm font-medium text-red-500 hover:text-red-400 transition-colors"
+              >
+                Log Out
+              </button>
+            </form>
           </div>
         </SettingsSection>
 

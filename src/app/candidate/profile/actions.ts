@@ -53,7 +53,7 @@ export async function uploadPortfolio(formData: FormData) {
         .upload(storagePath, file, { contentType: "application/pdf", upsert: false });
     if (uploadErr) {
         console.error("[portfolio] upload failed", uploadErr.message);
-        return fail("Could not upload your file");
+        return fail("Could not upload your file. File storage may be unavailable right now; your profile was not changed.");
     }
 
     const uploadedAt = new Date().toISOString();

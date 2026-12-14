@@ -28,6 +28,8 @@ export default function ChatRoom({
     initialMessages: ChatMessage[];
 }) {
     const [messages, setMessages] = useState(initialMessages);
+    // Realtime can be down (it isn't run in the local stack). Messages still load on reload.
+    const [liveDown, setLiveDown] = useState(false);
     const [draft, setDraft] = useState("");
     const [error, setError] = useState<string | null>(null);
     const [sending, setSending] = useState(false);
@@ -62,7 +64,10 @@ export default function ChatRoom({
                     );
                 }
             )
-            .subscribe();
+            .subscribe((status) => {
+                if (status === "SUBSCRIBED") setLiveDown(false);
+                if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setLiveDown(true);
+            });
 
         // Unsubscribe on unmount so leaving the page doesn't leave a socket listener behind.
         return () => {
@@ -126,6 +131,11 @@ export default function ChatRoom({
 
     return (
         <div>
+            {liveDown && (
+                <p role="status" className="mb-3 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-2 text-sm text-amber-100">
+                    Live updates are unavailable. Reload to see new messages from your match.
+                </p>
+            )}
             <ol className="flex flex-col gap-3 pb-44" aria-live="polite" aria-label="Messages">
                 {messages.length === 0 && <li className="text-sm text-white/40">No messages yet. Say hello.</li>}
                 {messages.map((message) => {

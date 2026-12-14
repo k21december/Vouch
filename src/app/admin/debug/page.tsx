@@ -106,7 +106,9 @@ export default async function AdminDebugPage() {
                     <a href="/admin/seed" style={{ color: "#818cf8", fontSize: 13, textDecoration: "none" }}>Seed →</a>
                     <a href="/referrer/dashboard" style={{ color: "#818cf8", fontSize: 13, textDecoration: "none" }}>Dashboard →</a>
                     <a href="/api/health" style={{ color: "#818cf8", fontSize: 13, textDecoration: "none" }}>Health →</a>
-                    <a href="/logout" style={{ color: "rgba(255,255,255,0.4)", fontSize: 13, textDecoration: "none" }}>Sign out →</a>
+                    <form method="post" action="/auth/logout" style={{ display: "inline" }}>
+                        <button type="submit" style={{ color: "rgba(255,255,255,0.4)", fontSize: 13, background: "none", border: 0, padding: 0, cursor: "pointer" }}>Sign out →</button>
+                    </form>
                 </div>
             </div>
         </div>

@@ -14,9 +14,11 @@ type HealthReason = "not_configured" | "unreachable" | "query_failed";
 export async function GET() {
     try {
         const supabase = await createServerSupabase();
+        // anon has no grant on profiles (email/phone column grants), so a
+        // signed-out probe reads a table it may read; RLS returns zero rows.
         const { error } = await supabase
-            .from("profiles")
-            .select("id", { count: "exact", head: true });
+            .from("candidate_profiles")
+            .select("user_id", { count: "exact", head: true });
 
         if (error) {
             console.error("[health] query_failed", error.message);
