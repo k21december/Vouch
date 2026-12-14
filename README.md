@@ -45,7 +45,7 @@ mkdir -p .tools/dl && (cd .tools/dl && apt-get download postgresql-17)
 dpkg-deb -x .tools/dl/postgresql-17_*.deb .tools/pg17
 ```
 
-**Fixes to existing migrations.** A fresh database could not apply them in order. Two small changes, neither of which changes anything for a database that already ran them:
+**Fixes to existing migrations** (old file names; phase 1 renamed them, e.g. `0001_init.sql` is now `20250101000200_init.sql`). A fresh database could not apply them in order. Two small changes, neither of which changes anything for a database that already ran them:
 
 - `0001_init.sql` ran `create extension vector` unconditionally. Nothing uses pgvector, and plain Postgres doesn't ship it, so it now runs only when the extension is available.
 - `0001_init.sql` created the policy "Referrers can view matched candidate profiles" (which reads `matches`) above the `create table matches`. It was moved below. `0005` drops and recreates the same policy anyway.
@@ -54,9 +54,9 @@ The duplicate `profiles` creation in `0000_create_profiles.sql` and `0001_init.s
 
 ## Swipes, matches and privacy (migration 0006)
 
-**Data.** `swipes(swiper_id, target_id, liked, created_at)` has one row per decision, keyed on the pair. A re-swipe overwrites the row. A match is the existing `matches` row: `record_swipe` sets `candidate_response` and `referrer_response` to `accepted`, and the existing `guard_match_write` trigger derives `status = 'accepted'`, which is what unlocks chat. The server's `score`/`breakdown` are stored on the match. `job_id` stays null because matching is person to person. `ai_explanation` caches the AI text for the match.
+**Data.** `swipes(swiper_id, target_id, liked, created_at)` has one row per decision, keyed on the pair. A re-swipe overwrites the row. A match is a `matches` row that `record_swipe` writes with `status = 'accepted'`, which is what unlocks chat. The server's `score`/`breakdown` are stored on the match. `job_id` stays null because matching is person to person. `ai_explanation` caches the AI text for the match. (The old per-side `candidate_response`/`referrer_response` columns and their trigger were dropped in phase 1, see below.)
 
-**Why `record_swipe` is one `SECURITY DEFINER` function.** "Save my swipe, check whether they liked me, create the match" has to be atomic. If the app ran those as three API calls, a crash between them could leave a mutual like with no match. The function runs them in one transaction. `SECURITY DEFINER` lets it write `swipes` and `matches`, which users have no write grants on, and lets the trigger accept the legacy-row update because the function runs as the table owner.
+**Why `record_swipe` is one `SECURITY DEFINER` function.** "Save my swipe, check whether they liked me, create the match" has to be atomic. If the app ran those as three API calls, a crash between them could leave a mutual like with no match. The function runs them in one transaction. `SECURITY DEFINER` lets it write `swipes` and `matches`, which users have no write grants on, because the function runs as the table owner.
 
 One transaction isn't enough by itself, though. Under Postgres's default READ COMMITTED, if both people like each other at the same instant, each transaction checks for the other's like before the other has committed, and both see nothing. The function therefore takes a transaction-scoped advisory lock on the pair first, so the second swipe waits for the first to commit and then sees it. `tests/db/35_swipe_race.sh` reproduces this with two sessions and fails if the lock is removed.
 
@@ -69,7 +69,32 @@ One transaction isn't enough by itself, though. Under Postgres's default READ CO
 Consequences in the app:
 - `select("*")` on `profiles` from a user session now fails. The two places that did it (or read `phone`), `/onboarding` and `/admin/debug`, now use explicit columns or `get_my_contact()`.
 - An upsert that includes `email`/`phone` fails too, because `ON CONFLICT DO UPDATE SET email = EXCLUDED.email` reads the column. Onboarding now upserts the public columns and writes email/phone with a plain `UPDATE`. `tests/db/20_privacy.sql` checks both.
-- Users may update only `candidate_response`/`referrer_response` on `matches` (column grant), so a participant can't write their own `ai_explanation`.
+- Users have no write grant on `matches` at all, so a participant can't write their own `ai_explanation` or flip a status.
+
+## Backend hardening (phase 1)
+
+Gate: `bash scripts/check-backend.sh` runs lint, typecheck, unit tests, DB tests, both gate scripts with their self-tests, the build with dummy Supabase env, and checks that `AUDIT.md` has a `## Gaps` section. `--self-test` proves the AUDIT check rejects a bad file. CI runs the same pieces in two jobs (`verify`, and `db`, which installs PostgreSQL 17 from the PGDG apt repo because the runner image ships a different major).
+
+**Migrations in Supabase CLI format.** `supabase db push` only accepts `YYYYMMDDHHMMSS_name.sql` and uses the timestamp as the version. The old names (`0000b_`, two files both starting `0001_`) would have been rejected or collided. Every file was renamed with `git mv` to a timestamp that keeps the old apply order exactly; nothing was squashed. Renaming is safe only because no migration has been pushed to a live database yet, so no `supabase_migrations.schema_migrations` table records the old versions. Once something is pushed, files are append-only. `scripts/check-migrations.sh` enforces the name pattern and unique, strictly increasing versions; `--self-test` feeds it a bad name and a duplicate version and expects failure. `npx supabase init` created `supabase/config.jsonc` (the current CLI writes JSONC, not `config.toml`); it needs no Docker.
+
+**Validation.** zod schemas live in `src/lib/validation/`, one file per domain (`profile`, `job`, `chat`, `discovery`, `match`, shared helpers in `common`). Every exported server action and input-taking API route calls `parse(schema, input)` first and returns `{ ok: false, error }` with a user-facing message; raw DB errors go to the server log only. Server actions are public HTTP endpoints, so TypeScript types on their parameters prove nothing at runtime. Strings are stored as plain text and React escapes them on render, so script-like input is kept as-is rather than "sanitised"; the tests check that.
+
+**Why a DB CHECK as well as zod for chat length.** zod gives a friendly message before a round trip. The CHECK (`chat_messages` content 1..2000 after trim) is the rule that can't be skipped: a client with the anon key can still talk to PostgREST directly, and so can any future code path. Same reasoning as RLS: the app checks for UX, the database enforces.
+
+**Chat.** `sendMessage(matchId, body)` is a server action that inserts with the *user's* session, not the service role, so RLS still decides who may post (participant of an accepted match, as themselves). The browser keeps its Realtime subscription for receiving. A migration creates the `supabase_realtime` publication if it is missing and adds `chat_messages` once; the older migration only added it when the publication already existed, which a fresh database doesn't have. `tests/db/70_realtime_publication.sql` checks `pg_publication_tables`.
+
+**RLS coverage.** Every table in `public` has a `tests/db/6x_rls_*.sql` file that runs the same actions as anon, an outsider, the counterparty and the owner, and asserts exactly which reads and writes succeed, including that `email`/`phone` come back to nobody but the owner. `67_rls_storage_portfolios.sql` does the same for portfolio files in `storage.objects`. `scripts/check-rls-coverage.sh` boots the same harness and fails if any public table has RLS off or isn't named in a test; `--self-test` adds a table without RLS, then an untested one, and expects failure each time.
+
+**Portfolio access decision.** Owner, plus referrers with an *accepted* match with that candidate. Before, any `matches` row counted, including old pending/declined ones.
+
+**Dead schema removed.** `decisions`, the per-side match response columns and their trigger, and unused profile columns had no reader or writer. Deleting them is less to secure and test than keeping them.
+
+**Races.**
+- Mutual like at the same instant: per-pair `pg_advisory_xact_lock` in `record_swipe` (`35_swipe_race.sh`). Why not SERIALIZABLE: it would also be correct, but the losing transaction fails with a serialization error and every caller needs a retry loop. The advisory lock makes the second swipe wait a few milliseconds and then see the first, so no retry code exists anywhere. It locks only that pair, so unrelated swipes don't contend.
+- Repeat swipe on the same person: upsert on `(swiper_id, target_id)`, one row, no error. Swiping on yourself is refused by the action and by `record_swipe` (`36_swipe_edges.sql`).
+- Two people opening a new match at once both generate an AI explanation. The write is `update ... where ai_explanation is null`, so the first commit wins and the second reads back the stored text; both see the same explanation (`37_ai_explanation_race.sh`).
+
+**Seed.** `seedDemoData` is idempotent: it finds existing demo users by their stable `@vouch-demo.test` emails, creates only missing ones, and upserts profiles and role rows by id. Seeded users have finished onboarding (role + role row). It creates no swipes or matches. `src/lib/seed/seed.test.ts` runs it twice against an in-memory fake admin client and asserts the second run inserts nothing.
 
 ## Stack
 
@@ -105,7 +130,7 @@ Referrer cards list the referrer's jobs (title, company) as context. Matching it
 - `src/lib/discovery` — deck building (`deck.ts`), the column lists it reads, and the `getDeck`/`swipe` server actions.
 - `src/lib/matching` — the scorer and the status rule mirrored from SQL.
 - `src/lib/supabase` — browser, server, and service-role clients.
-- `supabase/migrations` — schema. `0001_vouch_mvp.sql` is an empty placeholder so it no longer fights `0001_init.sql`. New product tables and policies are in `0005_jobs_chat_visibility.sql`.
+- `supabase/migrations` — schema, `YYYYMMDDHHMMSS_name.sql`, applied in filename order. `20250101000300_vouch_mvp.sql` is an empty placeholder kept for order. Product tables and policies start in `20250101000700_jobs_chat_visibility.sql`.
 
 ## Local setup
 
@@ -229,7 +254,7 @@ The route does not return the project URL, key material, whether the service-rol
 3. The variables were present for the build that is currently deployed. If they were added later, redeploy.
 4. The Supabase project is not paused.
 5. From a network that should reach Supabase, `curl -I https://<ref>.supabase.co/auth/v1/health` returns a response. Compare that with the host’s function logs (`[health] unreachable` plus the driver message: DNS, TLS, or connection refused).
-6. Apply every file in `supabase/migrations` through `0007_referrer_deck_visibility.sql` on that project. Until the swipes table, `record_swipe`, the column grants and the deck policies exist, discover, names, portfolios, and chat will fail even if health is ok.
+6. Apply every file in `supabase/migrations` on that project (`supabase db push`). Until the swipes table, `record_swipe`, the column grants and the deck policies exist, discover, names, portfolios, and chat will fail even if health is ok.
 7. Set `SUPABASE_SERVICE_ROLE_KEY` on the server. Without it, health can still be ok, but swiping returns an error because `record_swipe` runs with the service role so a browser cannot forge the score.
 8. Set `SEED_SECRET` before using `POST /api/seed`, and `DEMO_USER_PASSWORD` before seeding. The route no longer trusts an `x-admin-email` header.
 
@@ -238,7 +263,7 @@ The route does not return the project URL, key material, whether the service-rol
 - `record_swipe` needs the candidate's `candidate_profiles` row and the referrer's `referrer_profiles` row to exist (foreign keys from `matches`). Onboarding creates both, so the deck should only show people who finished onboarding.
 - The DB tests run against a local shim, not real Supabase. Run `supabase db push` against a dev project before trusting the policies in production.
 - The score uses skills, domains, seniority, impact, and intent role. Jobs are shown on referrer cards but are not a score input.
+- Full feature-by-feature status and open gaps: [AUDIT.md](AUDIT.md).
 - The deck excludes swiped ids by putting them in the request URL. Past roughly a thousand swipes per user that URL gets too long, and the filter should move into SQL.
 - A candidate has one match per referrer, not one per job.
-- Chat realtime depends on the migration adding `chat_messages` to `supabase_realtime`. If that publication is missing, messages still save and show on reload.
 - This workspace was not pointed at the live Supabase project, and the live site was not modified.
