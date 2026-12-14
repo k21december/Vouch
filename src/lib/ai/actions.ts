@@ -1,6 +1,5 @@
 "use server";
 
-import { z } from "zod";
 import { CANDIDATE_COLUMNS, REFERRER_COLUMNS } from "@/lib/discovery/columns";
 import type { CandidateFields, ReferrerFields } from "@/lib/discovery/deck";
 import { logEvent } from "@/lib/events/logEvent";
@@ -8,6 +7,8 @@ import type { ScoreBreakdown } from "@/lib/matching/score";
 import { displayName } from "@/lib/profile/displayName";
 import { getAdminClient } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { fail, parse, type Fail } from "@/lib/validation/common";
+import { MatchIdSchema } from "@/lib/validation/match";
 import { complete } from "./client";
 import { decideAi, startOfUtcDay } from "./decide";
 import { explainMatch, suggestProfileEdits, suggestReplies } from "./index";
@@ -15,7 +16,6 @@ import { explainMatch, suggestProfileEdits, suggestReplies } from "./index";
 type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 type Named = { full_name: string | null; first_name: string | null; last_name: string | null; headline: string | null } | null;
 
-const MatchId = z.string().uuid();
 // Makes the ai helpers return their template text without touching the network.
 const offline = async () => null;
 
@@ -81,7 +81,6 @@ async function userId(supabase: Supabase) {
 
 /** A match the caller is part of. Read with the user's client, so RLS decides. */
 async function loadMatch(supabase: Supabase, matchId: string, uid: string) {
-    if (!MatchId.safeParse(matchId).success) return null;
     const { data } = await supabase
         .from("matches")
         .select("id, status, candidate_id, referrer_id, breakdown, ai_explanation")
@@ -91,15 +90,17 @@ async function loadMatch(supabase: Supabase, matchId: string, uid: string) {
     return data;
 }
 
-export async function getMatchExplanation(matchId: string): Promise<{ text: string } | { error: string }> {
+export async function getMatchExplanation(matchId: string): Promise<{ ok: true; text: string } | Fail> {
+    const id = parse(MatchIdSchema, matchId);
+    if (!id.ok) return id;
     const supabase = await createServerSupabase();
     const uid = await userId(supabase);
-    if (!uid) return { error: "Not signed in" };
-    const match = await loadMatch(supabase, matchId, uid);
-    if (!match) return { error: "Match not found" };
+    if (!uid) return fail("Not signed in");
+    const match = await loadMatch(supabase, id.data, uid);
+    if (!match) return fail("Match not found");
 
     const decision = decideAi(match.ai_explanation, match.ai_explanation ? 0 : await callsToday(uid));
-    if (decision.kind === "cached") return { text: decision.text };
+    if (decision.kind === "cached") return { ok: true, text: decision.text };
 
     const [{ data: people }, { data: cand }, { data: ref }] = await Promise.all([
         supabase.from("profiles").select("id, full_name, first_name, last_name, headline").in("id", [match.candidate_id, match.referrer_id]),
@@ -112,21 +113,42 @@ export async function getMatchExplanation(matchId: string): Promise<{ text: stri
     const raw = (match.breakdown ?? {}) as Partial<ScoreBreakdown>;
     const breakdown = { roleAlignment: raw.roleAlignment ?? 0, riskReduction: raw.riskReduction ?? 0, intentFit: raw.intentFit ?? 0 };
 
-    if (decision.kind === "capped") return { text: await explainMatch(candidate, referrer, breakdown, { complete: offline }) };
+    if (decision.kind === "capped") return { ok: true, text: await explainMatch(candidate, referrer, breakdown, { complete: offline }) };
 
     const { value, live } = await liveCall(uid, "explain", (c) => explainMatch(candidate, referrer, breakdown, { complete: c }));
     // Cache only real model output, so a template written while offline doesn't stick forever.
-    if (live) {
-        const { error } = await getAdminClient().from("matches").update({ ai_explanation: value }).eq("id", match.id);
-        if (error) console.error("[ai] caching explanation failed", error.message);
-    }
-    return { text: value };
+    if (live) return { ok: true, text: await cacheExplanation(match.id, value) };
+    return { ok: true, text: value };
 }
 
-export async function getProfileSuggestions(): Promise<{ suggestions: string[] } | { error: string }> {
+/**
+ * Both people can open a new match at the same moment and both generate text.
+ * The write only fills an empty column, so the first commit wins; the loser
+ * returns the stored text, and both people see the same explanation.
+ * tests/db/37_ai_explanation_race.sh runs this statement from two sessions.
+ */
+async function cacheExplanation(matchId: string, text: string): Promise<string> {
+    const admin = getAdminClient();
+    const { data, error } = await admin
+        .from("matches")
+        .update({ ai_explanation: text })
+        .eq("id", matchId)
+        .is("ai_explanation", null)
+        .select("ai_explanation");
+    if (error) {
+        console.error("[ai] caching explanation failed", error.message);
+        return text;
+    }
+    if (data.length) return text;
+    const { data: stored } = await admin.from("matches").select("ai_explanation").eq("id", matchId).maybeSingle();
+    return stored?.ai_explanation ?? text;
+}
+
+// No input to validate: it reads the caller's own profile.
+export async function getProfileSuggestions(): Promise<{ ok: true; suggestions: string[] } | Fail> {
     const supabase = await createServerSupabase();
     const uid = await userId(supabase);
-    if (!uid) return { error: "Not signed in" };
+    if (!uid) return fail("Not signed in");
 
     const { data: me } = await supabase.from("profiles").select("role, full_name, first_name, last_name, headline").eq("id", uid).maybeSingle();
     let profile: Record<string, unknown>;
@@ -140,21 +162,23 @@ export async function getProfileSuggestions(): Promise<{ suggestions: string[] }
         profile = referrerForAi(me, data);
         targetRole = "referrer who candidates want to reach";
     } else {
-        return { error: "Finish onboarding first" };
+        return fail("Finish onboarding first");
     }
 
     const decision = decideAi(null, await callsToday(uid));
-    if (decision.kind !== "generate") return { suggestions: await suggestProfileEdits(profile, targetRole, { complete: offline }) };
+    if (decision.kind !== "generate") return { ok: true, suggestions: await suggestProfileEdits(profile, targetRole, { complete: offline }) };
     const { value } = await liveCall(uid, "profile", (c) => suggestProfileEdits(profile, targetRole, { complete: c }));
-    return { suggestions: value };
+    return { ok: true, suggestions: value };
 }
 
-export async function getReplySuggestions(matchId: string): Promise<{ suggestions: string[] } | { error: string }> {
+export async function getReplySuggestions(matchId: string): Promise<{ ok: true; suggestions: string[] } | Fail> {
+    const id = parse(MatchIdSchema, matchId);
+    if (!id.ok) return id;
     const supabase = await createServerSupabase();
     const uid = await userId(supabase);
-    if (!uid) return { error: "Not signed in" };
-    const match = await loadMatch(supabase, matchId, uid);
-    if (!match || match.status !== "accepted") return { error: "Match not found" };
+    if (!uid) return fail("Not signed in");
+    const match = await loadMatch(supabase, id.data, uid);
+    if (!match || match.status !== "accepted") return fail("Match not found");
 
     const { data: rows } = await supabase
         .from("chat_messages")
@@ -167,7 +191,7 @@ export async function getReplySuggestions(matchId: string): Promise<{ suggestion
 
     // No cache: replies depend on the latest messages.
     const decision = decideAi(null, await callsToday(uid));
-    if (decision.kind !== "generate") return { suggestions: await suggestReplies(messages, myRole, { complete: offline }) };
+    if (decision.kind !== "generate") return { ok: true, suggestions: await suggestReplies(messages, myRole, { complete: offline }) };
     const { value } = await liveCall(uid, "replies", (c) => suggestReplies(messages, myRole, { complete: c }));
-    return { suggestions: value };
+    return { ok: true, suggestions: value };
 }

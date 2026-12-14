@@ -78,7 +78,7 @@ export default function PostJobForm() {
         const result = await createJob(fd);
         setLoading(false);
 
-        if (result.error) {
+        if (!result.ok) {
             setFeedback("error:" + result.error);
         } else {
             setFeedback("success:Job posted! Redirecting…");

@@ -54,7 +54,7 @@ export default function ReferrerProfileForm({ initial }: Props) {
 
         const result = await updateReferrerProfile(fd);
         setLoading(false);
-        if (result.error) {
+        if (!result.ok) {
             setFeedback("error:" + result.error);
         } else {
             setFeedback("success:Profile saved!");

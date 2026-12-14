@@ -33,7 +33,7 @@ export default function SwipeDeck({
         try {
             result = await swipe(card.id, liked);
         } catch {
-            result = { error: "Network error, try again" };
+            result = { ok: false, error: "Network error, try again" };
         }
         if ("error" in result) {
             swiped.current.delete(card.id);

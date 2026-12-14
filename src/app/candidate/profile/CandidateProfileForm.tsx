@@ -111,7 +111,7 @@ export default function CandidateProfileForm({ initial }: Props) {
 
         const result = await updateCandidateProfile(fd);
         setLoading(false);
-        if (result.error) {
+        if (!result.ok) {
             setFeedback("error:" + result.error);
         } else {
             setFeedback("success:Profile saved! Redirecting…");
@@ -130,7 +130,7 @@ export default function CandidateProfileForm({ initial }: Props) {
         const result = await uploadPortfolio(fd);
         setUploading(false);
 
-        if (result.error) {
+        if (!result.ok) {
             setFeedback("error:" + result.error);
         } else {
             setPortfolioFilename(result.filename ?? file.name);

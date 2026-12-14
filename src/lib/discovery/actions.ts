@@ -1,13 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { logEvent } from "@/lib/events/logEvent";
 import { computeScore } from "@/lib/matching/score";
 import { getAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/database.types";
 import { SupabaseConfigError } from "@/lib/supabase/env";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { fail, parse, type Fail } from "@/lib/validation/common";
+import { SwipeSchema } from "@/lib/validation/discovery";
 import { CANDIDATE_COLUMNS, JOB_COLUMNS, PROFILE_COLUMNS, REFERRER_COLUMNS } from "./columns";
 import { buildDeck, type CandidateFields, type DeckCard, type JobFields, type PoolEntry, type ReferrerFields, type Role } from "./deck";
 
@@ -94,18 +95,17 @@ export async function getDeck(): Promise<{ cards: DeckCard[] } | { error: string
     return { cards: buildDeck(viewer.role, viewer.profile, pool, swipedIds) };
 }
 
-const SwipeSchema = z.object({ targetId: z.string().uuid(), liked: z.boolean() });
-
 export async function swipe(
     targetId: string,
     liked: boolean
-): Promise<{ matched: boolean; matchId: string | null } | { error: string }> {
-    const parsed = SwipeSchema.safeParse({ targetId, liked });
-    if (!parsed.success) return { error: "Invalid input" };
+): Promise<{ ok: true; matched: boolean; matchId: string | null } | Fail> {
+    const parsed = parse(SwipeSchema, { targetId, liked });
+    if (!parsed.ok) return parsed;
 
     const supabase = await createServerSupabase();
     const viewer = await loadViewer(supabase);
-    if ("error" in viewer) return viewer;
+    if ("error" in viewer) return fail(viewer.error);
+    if (parsed.data.targetId === viewer.id) return fail("You can't swipe on yourself");
 
     // Read the target with the user's client: RLS only returns people this
     // user may see, so a guessed id for a hidden profile reads as missing.
@@ -114,18 +114,18 @@ export async function swipe(
         .select("id, role")
         .eq("id", parsed.data.targetId)
         .maybeSingle();
-    if (!target) return { error: "That profile is not available" };
-    if (target.role === viewer.role) return { error: "You can only swipe on the other role" };
+    if (!target) return fail("That profile is not available");
+    if (target.role === viewer.role) return fail("You can only swipe on the other role");
 
     // Score computed here from stored profiles; the client never sends one.
     let score;
     if (viewer.role === "candidate") {
         const { data } = await supabase.from("referrer_profiles").select(REFERRER_COLUMNS).eq("user_id", target.id).maybeSingle();
-        if (!data) return { error: "That profile is not available" };
+        if (!data) return fail("That profile is not available");
         score = computeScore(viewer.profile, data);
     } else {
         const { data } = await supabase.from("candidate_profiles").select(CANDIDATE_COLUMNS).eq("user_id", target.id).maybeSingle();
-        if (!data) return { error: "That profile is not available" };
+        if (!data) return fail("That profile is not available");
         score = computeScore(data, viewer.profile);
     }
 
@@ -133,7 +133,7 @@ export async function swipe(
     try {
         admin = getAdminClient();
     } catch (error) {
-        if (error instanceof SupabaseConfigError) return { error: "Matching is unavailable until the server is configured." };
+        if (error instanceof SupabaseConfigError) return fail("Matching is unavailable until the server is configured.");
         throw error;
     }
 
@@ -146,7 +146,7 @@ export async function swipe(
     });
     if (error) {
         console.error("[swipe] record_swipe failed", error.message);
-        return { error: "Could not save your swipe" };
+        return fail("Could not save your swipe");
     }
     const matched = data?.[0]?.matched ?? false;
     const matchId = data?.[0]?.match_id ?? null;
@@ -162,5 +162,5 @@ export async function swipe(
         revalidatePath("/candidate/matches");
         revalidatePath("/referrer/dashboard");
     }
-    return { matched, matchId };
+    return { ok: true, matched, matchId };
 }

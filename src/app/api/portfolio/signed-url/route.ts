@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { parse } from "@/lib/validation/common";
+import { CandidateIdSchema } from "@/lib/validation/match";
 
 export async function GET(request: NextRequest) {
+    const parsed = parse(CandidateIdSchema, request.nextUrl.searchParams.get("candidateId") ?? undefined);
+    if (!parsed.ok) return NextResponse.json(parsed, { status: 400 });
+
     const supabase = await createServerSupabase();
     const {
         data: { user },
@@ -11,7 +16,9 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const candidateId = request.nextUrl.searchParams.get("candidateId") ?? user.id;
+    // Defaults to your own file. For anyone else, Storage RLS decides: only a
+    // referrer with an accepted match gets a signed URL.
+    const candidateId = parsed.data ?? user.id;
 
     const { data: cp } = await supabase
         .from("candidate_profiles")

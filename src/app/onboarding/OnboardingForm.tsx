@@ -62,7 +62,7 @@ export default function OnboardingForm({
         fd.set("phone", phone.trim());
 
         const result = await completeOnboarding(fd);
-        if (result?.error) {
+        if (result && !result.ok) {
             reportError(result.error);
             setLoading(false);
         }

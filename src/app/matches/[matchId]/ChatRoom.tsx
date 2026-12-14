@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Send, Sparkles } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getReplySuggestions } from "@/lib/ai/actions";
-import { sendChatMessage } from "./actions";
+import { MAX_MESSAGE_LENGTH } from "@/lib/validation/chat";
+import { sendMessage } from "./actions";
 
 export interface ChatMessage {
     id: string;
@@ -98,10 +99,10 @@ export default function ChatRoom({
         if (!content || sending) return;
         setSending(true);
         setError(null);
-        const result = await sendChatMessage(matchId, content).catch(() => ({ error: "Network error", message: undefined }));
+        const result = await sendMessage(matchId, content).catch(() => ({ ok: false as const, error: "Network error" }));
         setSending(false);
-        if (result.error || !result.message) {
-            setError(result.error ?? "Could not send");
+        if (!result.ok) {
+            setError(result.error);
             return;
         }
         const sent = result.message;
@@ -186,7 +187,7 @@ export default function ChatRoom({
                             value={draft}
                             onChange={(event) => setDraft(event.target.value)}
                             onKeyDown={onKeyDown}
-                            maxLength={4000}
+                            maxLength={MAX_MESSAGE_LENGTH}
                             placeholder="Write a message"
                             className="max-h-32 min-h-11 flex-1 resize-none rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-2.5 text-base text-white outline-none focus-visible:border-white/40"
                         />

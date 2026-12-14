@@ -1,69 +1,24 @@
 "use server";
 
 import { createServerSupabase } from "@/lib/supabase/server";
-import { z } from "zod";
-
-function normalizeList(raw: string): string[] {
-    return raw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 30);
-}
-
-const JobSchema = z.object({
-    company: z.string().min(1, "Company is required"),
-    title: z.string().min(1, "Job title is required"),
-    description: z.string().min(1, "Description is required"),
-    location: z.string().optional().default(""),
-    salaryRange: z.string().optional().default(""),
-    requirements: z.string().transform(normalizeList),
-    jobUrl: z
-        .string()
-        .transform((v) => v.trim())
-        .refine(
-            (v) => v === "" || /^https?:\/\/.+/.test(v),
-            "Must be a valid URL starting with http:// or https://"
-        ),
-    notes: z.string().optional().default(""),
-});
+import { fail, formFields, parse } from "@/lib/validation/common";
+import { JobSchema } from "@/lib/validation/job";
 
 export async function createJob(formData: FormData) {
+    const parsed = parse(JobSchema, formFields(formData));
+    if (!parsed.ok) return parsed;
+
     const supabase = await createServerSupabase();
     const {
         data: { user },
     } = await supabase.auth.getUser();
+    if (!user) return fail("Not authenticated");
 
-    if (!user) return { error: "Not authenticated" };
-
-    const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle();
-
-    if (profile?.role !== "referrer") {
-        return { error: "Only referrers can post jobs" };
-    }
-
-    const parsed = JobSchema.safeParse({
-        company: formData.get("company"),
-        title: formData.get("title"),
-        description: formData.get("description"),
-        location: formData.get("location") ?? "",
-        salaryRange: formData.get("salaryRange") ?? "",
-        requirements: formData.get("requirements") ?? "",
-        jobUrl: formData.get("jobUrl") ?? "",
-        notes: formData.get("notes") ?? "",
-    });
-
-    if (!parsed.success) {
-        const msg = parsed.error.issues[0]?.message ?? "Invalid input";
-        return { error: msg };
-    }
+    // The jobs insert policy checks the role too; this just gives a clearer message.
+    const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
+    if (profile?.role !== "referrer") return fail("Only referrers can post jobs");
 
     const { company, title, description, location, salaryRange, requirements, notes, jobUrl } = parsed.data;
-
     const { error } = await supabase.from("jobs").insert({
         referrer_id: user.id,
         company,
@@ -74,8 +29,9 @@ export async function createJob(formData: FormData) {
         requirements: requirements.length > 0 ? requirements : null,
         job_url: jobUrl || null,
     });
-
-    if (error) return { error: error.message };
-
-    return { success: true };
+    if (error) {
+        console.error("[post-job] insert failed", error.message);
+        return fail("Could not post the job");
+    }
+    return { ok: true as const, success: true };
 }
