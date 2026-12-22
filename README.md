@@ -219,7 +219,7 @@ Screenshots land in `test-results/screens/<project>-<page>.png`. Needs Postgres 
 ### How a run is put together
 
 1. Playwright starts `webServer` first: `scripts/e2e-server.sh` runs `local-stack.sh up`, loads `.env.e2e`, **unsets `ANTHROPIC_API_KEY`**, runs `next build` and `next start -p 3100`. A production build because that is what ships, and dev mode compiles each route on first visit, which makes timing-based failures likely.
-2. `e2e/global-setup.ts` truncates every `public` table and `auth.users` (cascading to sessions and identities) with `psql`, empties Mailpit, and calls the app's own `POST /api/seed` with `SEED_SECRET` (30 demo referrers and candidates).
+2. `e2e/global-setup.ts` truncates every `public` table and `auth.users` (cascading to sessions and identities) with `psql`, empties Mailpit, and calls the app's own `POST /api/seed` with `SEED_SECRET` (30 demo referrers and candidates). Before that it loads `.env.e2e` over the inherited environment, the same order `e2e-server.sh` uses, so a `SEED_SECRET` exported in your shell can't make the tests and the server disagree (that was a 401 from the seed in the first checker run). The seed is retried only on 5xx or network errors, and every attempt's status and body is logged as `[globalSetup] seed attempt N: ...`.
 3. Specs run 4 workers locally, 2 in CI; files run in parallel.
 
 Decisions:
