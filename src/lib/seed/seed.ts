@@ -156,19 +156,32 @@ export async function seedDemoData(admin: Admin, password: string): Promise<Seed
     }
     const { people, referrers, candidates } = plan();
 
-    const ids = await existingUsers(admin);
+    let ids = await existingUsers(admin);
     let usersCreated = 0;
     for (const p of people) {
-        if (ids.has(p.email)) continue;
-        const { data, error } = await admin.auth.admin.createUser({
-            email: p.email,
-            password,
-            email_confirm: true,
-            user_metadata: { role: p.role, first_name: p.first, last_name: p.last },
-        });
-        if (error || !data.user) return { ok: false, error: `Could not create ${p.email}: ${error?.message ?? "no user returned"}` };
-        ids.set(p.email, data.user.id);
-        usersCreated++;
+        for (let attempt = 1; !ids.has(p.email); attempt++) {
+            const { data, error } = await admin.auth.admin.createUser({
+                email: p.email,
+                password,
+                email_confirm: true,
+                user_metadata: { role: p.role, first_name: p.first, last_name: p.last },
+            });
+            if (data.user) {
+                ids.set(p.email, data.user.id);
+                usersCreated++;
+                break;
+            }
+            // 502/503/504 or no response (auth-js AuthRetryableFetchError): GoTrue may have created the
+            // user before timing out, so re-read the user list before trying again.
+            const status = (error as { status?: number } | null)?.status;
+            const retryable = error?.name === "AuthRetryableFetchError" || status === 0 || (status ?? 0) >= 502;
+            if (!retryable || attempt >= 3) {
+                return { ok: false, error: `Could not create ${p.email}: status ${status ?? "?"} ${error?.message ?? "no user returned"}` };
+            }
+            console.warn(`seed: create ${p.email} attempt ${attempt} got status ${status}; re-checking and retrying`);
+            await new Promise((r) => setTimeout(r, 500 * attempt));
+            ids = await existingUsers(admin);
+        }
     }
     const idOf = (e: string) => ids.get(e)!;
 
